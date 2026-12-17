@@ -231,6 +231,30 @@ func TestAuthenticateTOTP(t *testing.T) {
 	})
 }
 
+func TestAuthenticateSKOTPBackupCodeReachable(t *testing.T) {
+	pr := installPrompter(t)
+	pr.On("RequestSecurityCode", "000 000").Return("999888").Once()
+	fs := newFlowServer(t, signInRoutes(
+		totpHeading+challengeForm("/signin/challenge/skotp/1"),
+		map[string]http.HandlerFunc{"/signin/challenge/skotp/1": page(samlPage)}))
+	got, err := newTestClient(nil).Authenticate(details(fs))
+	require.NoError(t, err)
+	require.Equal(t, "saml-ok", got)
+	require.Equal(t, "999888", fs.form("/signin/challenge/skotp/1").Get("Pin"))
+	require.Equal(t, "on", fs.form("/signin/challenge/skotp/1").Get("TrustDevice"))
+	pr.AssertExpectations(t)
+}
+
+func TestAuthenticateU2FWithoutKeyHandlesReturnsError(t *testing.T) {
+	fs := newFlowServer(t, signInRoutes(
+		totpHeading+challengeForm("/signin/challenge/sk/1"),
+		nil))
+	got, err := newTestClient(nil).Authenticate(details(fs))
+	require.Empty(t, got)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no U2F key handles")
+}
+
 func TestAuthenticateSMS(t *testing.T) {
 	t.Run("send then enter code", func(t *testing.T) {
 		pr := installPrompter(t)

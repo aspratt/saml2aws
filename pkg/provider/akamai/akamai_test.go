@@ -242,9 +242,7 @@ func TestAuthenticateTransportFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "network down")
 }
 
-// The provider reports these logical failures without an error value; callers
-// get an empty assertion. The tests pin the empty assertion only.
-func TestAuthenticateLogicalFailuresYieldNoAssertion(t *testing.T) {
+func TestAuthenticateLogicalFailuresReturnError(t *testing.T) {
 	tests := []struct {
 		name  string
 		setup func(f *fake)
@@ -268,8 +266,9 @@ func TestAuthenticateLogicalFailuresYieldNoAssertion(t *testing.T) {
 			tt.setup(f)
 			c, _ := f.client("Auto")
 
-			got, _ := c.Authenticate(details())
+			got, err := c.Authenticate(details())
 			assert.Empty(t, got)
+			require.Error(t, err)
 		})
 	}
 }
@@ -540,8 +539,41 @@ func TestAuthenticateMFADuoMissingSID(t *testing.T) {
 	}
 	c, _ := f.client("Auto")
 
-	_, _ = c.Authenticate(details())
+	got, err := c.Authenticate(details())
+	assert.Empty(t, got)
+	require.Error(t, err)
 	assert.Empty(t, factor, "must not continue to the Duo prompt without a sid")
+}
+
+func TestAuthenticateMFASingleNonMatchingOptionUsesIndexZero(t *testing.T) {
+	m := useMockPrompter(t)
+	m.On("StringRequired", "Enter MFA verification code").Return("123456").Once()
+
+	f := newFake(t, verifyNav, samlNav)
+	f.json("GET", eaaHost, "/api/v1/config/mfa", `{"mfa":{"config":{"options":["totp"]}}}`)
+	f.json("GET", eaaHost, "/api/v1/mfa/token/settings", settings("totp", `"totp":[{"uuid":"u-totp"}]`))
+	f.json("POST", eaaHost, "/api/v1/mfa/user/totp/token/verify", okJSON)
+	c, _ := f.client("SMS")
+
+	got, err := c.Authenticate(details())
+	require.NoError(t, err)
+	assert.Equal(t, "YWthbWFpLWFzc2VydGlvbg==", got)
+}
+
+func TestAuthenticateMFAVerifyFailureReturnsError(t *testing.T) {
+	m := useMockPrompter(t)
+	m.On("StringRequired", "Enter MFA verification code").Return("000000").Once()
+
+	f := newFake(t, verifyNav, samlNav)
+	f.json("GET", eaaHost, "/api/v1/config/mfa", `{"mfa":{"config":{"options":["totp"]}}}`)
+	f.json("GET", eaaHost, "/api/v1/mfa/token/settings", settings("totp", `"totp":[{"uuid":"u-totp"}]`))
+	f.json("POST", eaaHost, "/api/v1/mfa/user/totp/token/verify", `{"status":"400"}`)
+	c, _ := f.client("Auto")
+
+	got, err := c.Authenticate(details())
+	assert.Empty(t, got)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Unable to verify mfa token")
 }
 
 func TestSupportedMfaOptions(t *testing.T) {

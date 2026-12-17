@@ -104,7 +104,7 @@ func (sc *Client) Authenticate(loginDetails *creds.LoginDetails) (string, error)
 
 		mfaRes, err := verifyMfa(sc, loginDetails, loginDetails.URL, string(b))
 		if err != nil {
-			return mfaRes.Status, errors.Wrap(err, "error verifying MFA")
+			return "", errors.Wrap(err, "error verifying MFA")
 		}
 
 		res = mfaRes
@@ -145,7 +145,10 @@ func updateFormData(authForm url.Values, s *goquery.Selection, user *creds.Login
 
 func verifyMfa(oc *Client, loginDetails *creds.LoginDetails, shibbolethHost string, resp string) (*http.Response, error) {
 
-	duoHost, postAction, tx, app, csrfToken := parseTokens(resp)
+	duoHost, postAction, tx, app, csrfToken, err := parseTokens(resp)
+	if err != nil {
+		return nil, err
+	}
 
 	parent := shibbolethHost + postAction
 
@@ -213,7 +216,7 @@ func verifyDuoMfa(oc *Client, loginDetails *creds.LoginDetails, duoHost string, 
 	duoTxCookie, ok := doc.Find("input[name=\"js_cookie\"]").Attr("value")
 	if ok {
 		if duoTxCookie == "" {
-			return "", errors.Wrap(err, "duoMfaBypass: invalid response cookie")
+			return "", errors.New("duoMfaBypass: invalid response cookie")
 		}
 		return duoTxCookie, nil
 	}
@@ -221,7 +224,7 @@ func verifyDuoMfa(oc *Client, loginDetails *creds.LoginDetails, duoHost string, 
 	// Duo cookie not found - continue with full MFA transaction
 	duoSID, ok := doc.Find("input[name=\"sid\"]").Attr("value")
 	if !ok {
-		return "", errors.Wrap(err, "unable to locate saml response")
+		return "", errors.New("unable to locate sid in duo response")
 	}
 	duoSID = html.UnescapeString(duoSID)
 
@@ -287,7 +290,7 @@ func verifyDuoMfa(oc *Client, loginDetails *creds.LoginDetails, duoHost string, 
 	duoTxStat := gjson.Get(resp, "stat").String()
 	duoTxID := gjson.Get(resp, "response.txid").String()
 	if duoTxStat != "OK" {
-		return "", errors.Wrap(err, "error authenticating mfa device")
+		return "", errors.New("error authenticating mfa device")
 	}
 
 	// get duo cookie
@@ -351,7 +354,7 @@ func verifyDuoMfa(oc *Client, loginDetails *creds.LoginDetails, duoHost string, 
 			log.Println(gjson.Get(resp, "response.status").String())
 
 			if duoTxResult == "FAILURE" {
-				return "", errors.Wrap(err, "failed to authenticate device")
+				return "", errors.New("failed to authenticate device")
 			}
 
 			if duoTxResult == "SUCCESS" {
@@ -382,31 +385,43 @@ func verifyDuoMfa(oc *Client, loginDetails *creds.LoginDetails, duoHost string, 
 
 	duoTxCookie = gjson.Get(resp, "response.cookie").String()
 	if duoTxCookie == "" {
-		return "", errors.Wrap(err, "duoResultSubmit: Unable to get response.cookie")
+		return "", errors.New("duoResultSubmit: Unable to get response.cookie")
 	}
 
 	return duoTxCookie, nil
 }
 
-func parseTokens(blob string) (string, string, string, string, string) {
+func parseTokens(blob string) (string, string, string, string, string, error) {
 	hostRgx := regexp.MustCompile(`data-host=\"(.*?)\"`)
 	sigRgx := regexp.MustCompile(`data-sig-request=\"(.*?)\"`)
 	dpaRgx := regexp.MustCompile(`data-post-action=\"(.*?)\"`)
 	csrfRgx := regexp.MustCompile(`name=\"csrf_token\" value=\"(.*?)\"`)
 
 	dataSigRequest := sigRgx.FindStringSubmatch(blob)
+	if len(dataSigRequest) < 2 {
+		return "", "", "", "", "", errors.New("unable to locate Duo data-sig-request in response")
+	}
 	duoHost := hostRgx.FindStringSubmatch(blob)
+	if len(duoHost) < 2 {
+		return "", "", "", "", "", errors.New("unable to locate Duo data-host in response")
+	}
 	postAction := dpaRgx.FindStringSubmatch(blob)
+	if len(postAction) < 2 {
+		return "", "", "", "", "", errors.New("unable to locate Duo data-post-action in response")
+	}
 
 	// extract the Shibboleth v4 CSRF token, if present
 	csrfToken := ""
 	csrfTokenMatch := csrfRgx.FindStringSubmatch(blob)
-	if len(csrfTokenMatch) != 0 {
+	if len(csrfTokenMatch) >= 2 {
 		csrfToken = csrfTokenMatch[1]
 	}
 
 	duoSignatures := strings.Split(dataSigRequest[1], ":")
-	return duoHost[1], postAction[1], duoSignatures[0], duoSignatures[1], csrfToken
+	if len(duoSignatures) < 2 {
+		return "", "", "", "", "", errors.New("invalid Duo data-sig-request format")
+	}
+	return duoHost[1], postAction[1], duoSignatures[0], duoSignatures[1], csrfToken, nil
 }
 
 func extractSamlResponse(res *http.Response) (string, error) {
@@ -417,5 +432,8 @@ func extractSamlResponse(res *http.Response) (string, error) {
 
 	samlRgx := regexp.MustCompile(`name=\"SAMLResponse\" value=\"(.*?)\"/>`)
 	samlResponseValue := samlRgx.FindStringSubmatch(string(body))
+	if len(samlResponseValue) < 2 {
+		return "", errors.New("extractSamlResponse: unable to locate SAMLResponse")
+	}
 	return samlResponseValue[1], nil
 }

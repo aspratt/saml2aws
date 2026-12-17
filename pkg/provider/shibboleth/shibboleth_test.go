@@ -327,7 +327,8 @@ func TestVerifyDuoMfaPollsPendingPush(t *testing.T) {
 }
 
 func TestParseTokens(t *testing.T) {
-	host, action, tx, app, csrf := parseTokens(duoPage)
+	host, action, tx, app, csrf, err := parseTokens(duoPage)
+	require.NoError(t, err)
 	assert.Equal(t, duoHost, host)
 	assert.Equal(t, "/idp/profile/SAML2/Unsolicited/SSO?execution=e1s2", action)
 	assert.Equal(t, "TX|abc", tx)
@@ -337,8 +338,22 @@ func TestParseTokens(t *testing.T) {
 
 func TestParseTokensWithoutCSRF(t *testing.T) {
 	page := strings.Replace(duoPage, `<input type="hidden" name="csrf_token" value="csrf-duo"/>`, "", 1)
-	_, _, _, _, csrf := parseTokens(page)
+	_, _, _, _, csrf, err := parseTokens(page)
+	require.NoError(t, err)
 	assert.Empty(t, csrf)
+}
+
+func TestParseTokensMissingFieldsReturnError(t *testing.T) {
+	cases := []string{
+		`<html>no duo iframe</html>`,
+		`<iframe data-sig-request="TX|abc:APP|def" data-post-action="/a"></iframe>`,
+		`<iframe data-host="duo.example" data-sig-request="TX|abc:APP|def"></iframe>`,
+		`<iframe data-host="duo.example" data-sig-request="no-colon" data-post-action="/a"></iframe>`,
+	}
+	for _, html := range cases {
+		_, _, _, _, _, err := parseTokens(html)
+		require.Error(t, err)
+	}
 }
 
 func TestExtractSamlResponse(t *testing.T) {
@@ -348,6 +363,45 @@ func TestExtractSamlResponse(t *testing.T) {
 	got, err := extractSamlResponse(rec.Result())
 	require.NoError(t, err)
 	assert.Equal(t, "c2hpYi1hc3NlcnRpb24=", got)
+}
+
+func TestExtractSamlResponseMissingReturnsError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	fmt.Fprint(rec, `<html><body>no assertion</body></html>`)
+
+	got, err := extractSamlResponse(rec.Result())
+	assert.Empty(t, got)
+	require.Error(t, err)
+}
+
+func TestAuthenticateMFAErrorsReturnNonNilErrorWithoutPanic(t *testing.T) {
+	t.Run("missing duo tokens in MFA page", func(t *testing.T) {
+		c, _ := newClient(t, "Auto", idpHandler(&recorder{}, loginPage, `<html><body>bad mfa</body></html>`, nil))
+		got, err := c.Authenticate(details())
+		assert.Empty(t, got)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "error verifying MFA")
+	})
+
+	t.Run("missing sid in Duo iframe returns error", func(t *testing.T) {
+		c, _ := newClient(t, "Auto", idpHandler(&recorder{}, loginPage, duoPage,
+			func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `<html><body>no sid</body></html>`)
+			}))
+		got, err := c.Authenticate(details())
+		assert.Empty(t, got)
+		require.Error(t, err)
+	})
+
+	t.Run("empty js_cookie bypass returns error", func(t *testing.T) {
+		c, _ := newClient(t, "Auto", idpHandler(&recorder{}, loginPage, duoPage,
+			func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `<html><body><input name="js_cookie" value=""/></body></html>`)
+			}))
+		got, err := c.Authenticate(details())
+		assert.Empty(t, got)
+		require.Error(t, err)
+	})
 }
 
 func TestUpdateFormData(t *testing.T) {
