@@ -213,6 +213,9 @@ AuthProcessor:
 				if err := ac.unmarshalEmbeddedJson(resBodyStr, &convergedResponse); err != nil {
 					return samlAssertion, errors.Wrap(err, "unmarshal error")
 				}
+				if isPasswordResetRedirect(convergedResponse) {
+					return samlAssertion, errPasswordExpired
+				}
 				logger.Debug("unknown process step found:", convergedResponse.Pgid)
 			} else {
 				logger.Debug("reached an unknown page within the authentication process")
@@ -391,6 +394,10 @@ func (ac *Client) processKmsiInterrupt(res *http.Response, srcBodyStr string) (*
 		return res, errors.Wrap(err, "KMSI request unmarshal error")
 	}
 
+	if isPasswordResetRedirect(convergedResponse) {
+		return res, errPasswordExpired
+	}
+
 	formValues := url.Values{}
 	formValues.Set(convergedResponse.SFTName, convergedResponse.SFT)
 	formValues.Set("ctx", convergedResponse.SCtx)
@@ -419,6 +426,10 @@ func (ac *Client) processCmsiInterrupt(res *http.Response, srcBodyStr string) (*
 
 	if err := ac.unmarshalEmbeddedJson(srcBodyStr, &convergedResponse); err != nil {
 		return res, errors.Wrap(err, "CMSI request unmarshal error")
+	}
+
+	if isPasswordResetRedirect(convergedResponse) {
+		return res, errPasswordExpired
 	}
 
 	formValues := url.Values{}
@@ -711,6 +722,12 @@ func (ac *Client) processConvergedProofUpRedirect(res *http.Response, srcBodyStr
 	}
 
 	if convergedResponse.URLSkipMfaRegistration != "" {
+		// 50203 (MFA registration is snoozable) was previously rejected below, so
+		// accepting it here only changes a flow that failed. Any other error code
+		// keeps its original "login error" result.
+		if code := convergedResponse.SErrorCode; code != "" && code != "50058" && code != "50203" {
+			return res, fmt.Errorf("login error %s", code)
+		}
 		if canProcessProofUpSkip(convergedResponse) {
 			formValues := url.Values{}
 			formValues.Set("type", "22")
@@ -746,6 +763,14 @@ func (ac *Client) processConvergedProofUpRedirect(res *http.Response, srcBodyStr
 	}
 
 	return res, errors.New("skip MFA not possible")
+}
+
+// errPasswordExpired is returned when Entra sends the user to the self-service
+// password reset flow. Posting on to that URL can never produce a SAML response.
+var errPasswordExpired = errors.New("your Azure AD password has expired, please reset it and try again")
+
+func isPasswordResetRedirect(convergedResponse *ConvergedResponse) bool {
+	return convergedResponse != nil && strings.HasSuffix(convergedResponse.URLPost, "/SSPR/End")
 }
 
 func canProcessProofUpSkip(convergedResponse *ConvergedResponse) bool {
