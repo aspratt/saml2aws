@@ -98,7 +98,8 @@ jobs:
       - name: govulncheck
         env:
           GOOS: ${{ matrix.goos }}
-        run: "$(go env GOPATH)/bin/govulncheck" ./...
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" ./...
 
   coverage:
     name: coverage
