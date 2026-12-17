@@ -86,7 +86,7 @@ func (p *CredentialsProvider) Save(awsCreds *AWSCredentials) error {
 	if err := lock.Lock(); err != nil {
 		return errors.Wrap(err, "unable to acquire credentials file lock")
 	}
-	defer lock.Unlock()
+	defer func() { _ = lock.Unlock() }()
 
 	err = p.ensureConfigExists()
 	if err != nil {
