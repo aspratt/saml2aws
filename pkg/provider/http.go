@@ -56,7 +56,10 @@ func NewDefaultTransport(skipVerify bool) *http.Transport {
 }
 
 func BuildHttpClientOpts(account *cfg.IDPAccount) *HTTPClientOptions {
-	opts := &HTTPClientOptions{}
+	opts := &HTTPClientOptions{
+		UserAgent:         account.UserAgent,
+		UserAgentOverride: account.UserAgentOverride,
+	}
 	atmt, atmtErr := strconv.ParseUint(account.HttpAttemptsCount, 10, 0)
 	if opts.IsWithRetries = atmtErr == nil; opts.IsWithRetries {
 		opts.AttemptsCount = uint(atmt)
@@ -100,7 +103,7 @@ func (hc *HTTPClient) Do(req *http.Request) (*http.Response, error) {
 		req.Header.Set("User-Agent", fmt.Sprintf("%s (%s)", req.UserAgent(), hc.Options.UserAgent))
 	}
 	if hc.Options.UserAgentOverride != "" {
-		req.Header.Set("User-Agent", hc.Options.UserAgent)
+		req.Header.Set("User-Agent", hc.Options.UserAgentOverride)
 	}
 
 	var resp *http.Response

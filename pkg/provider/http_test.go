@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/versent/saml2aws/v2/pkg/cfg"
 )
 
 func TestClientDoGetOK(t *testing.T) {
@@ -118,5 +119,31 @@ func TestClientDoUserAgentOverride(t *testing.T) {
 	res, err := hc.Do(req)
 	require.Nil(t, err)
 
+	require.Equal(t, 200, res.StatusCode)
+}
+
+func TestBuildHttpClientOptsUserAgent(t *testing.T) {
+	opts := BuildHttpClientOpts(&cfg.IDPAccount{UserAgent: "Extra", UserAgentOverride: "Custom"})
+	require.Equal(t, "Extra", opts.UserAgent)
+	require.Equal(t, "Custom", opts.UserAgentOverride)
+
+	opts = BuildHttpClientOpts(&cfg.IDPAccount{})
+	require.Empty(t, opts.UserAgent)
+	require.Empty(t, opts.UserAgentOverride)
+}
+
+func TestClientDoDefaultUserAgentUnchanged(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, fmt.Sprintf("saml2aws/1.0 (%s %s) Versent", runtime.GOOS, runtime.GOARCH), r.UserAgent())
+		_, _ = w.Write([]byte("OK"))
+	}))
+	defer ts.Close()
+
+	hc, err := NewHTTPClient(NewDefaultTransport(false), BuildHttpClientOpts(&cfg.IDPAccount{}))
+	require.NoError(t, err)
+	req, err := http.NewRequest("GET", ts.URL, nil)
+	require.NoError(t, err)
+	res, err := hc.Do(req)
+	require.NoError(t, err)
 	require.Equal(t, 200, res.StatusCode)
 }

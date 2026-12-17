@@ -70,8 +70,8 @@ type IDPAccount struct {
 	KCAuthErrorMessage    string `ini:"kc_auth_error_message,omitempty"` // used by KeyCloak; hide from user if not set
 	KCAuthErrorElement    string `ini:"kc_auth_error_element,omitempty"` // used by KeyCloak; hide from user if not set
 	KCBroker              string `ini:"kc_broker"`                       // used by KeyCloak;
-	UserAgent             string `ini:"user_agent"`
-	UserAgentOverride     string `ini:"user_agent_override"`
+	UserAgent             string `ini:"user_agent,omitempty"`
+	UserAgentOverride     string `ini:"user_agent_override,omitempty"`
 }
 
 func (ia IDPAccount) String() string {

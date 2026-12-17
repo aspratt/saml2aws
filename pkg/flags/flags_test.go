@@ -74,3 +74,14 @@ func TestNoOverrides(t *testing.T) {
 
 	assert.Equal(t, expected, idpa)
 }
+
+func TestApplyFlagOverridesUserAgent(t *testing.T) {
+	account := &cfg.IDPAccount{}
+	ApplyFlagOverrides(&CommonFlags{}, account)
+	assert.Empty(t, account.UserAgent)
+	assert.Empty(t, account.UserAgentOverride)
+
+	ApplyFlagOverrides(&CommonFlags{UserAgent: "a", UserAgentOverride: "b"}, account)
+	assert.Equal(t, "a", account.UserAgent)
+	assert.Equal(t, "b", account.UserAgentOverride)
+}
