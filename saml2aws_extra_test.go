@@ -128,6 +128,7 @@ func TestPromptForConfigurationDetailsSingleMFAAndExtras(t *testing.T) {
 		},
 		"AzureAD": func(t *testing.T, a *cfg.IDPAccount) { assert.Equal(t, "app", a.AppID) },
 		"Auth0":   func(t *testing.T, a *cfg.IDPAccount) { assert.Equal(t, "Auto", a.MFA) },
+		"Shell":   func(t *testing.T, a *cfg.IDPAccount) { assert.Equal(t, "", a.MFA) },
 	}
 	for provider, check := range cases {
 		provider, check := provider, check

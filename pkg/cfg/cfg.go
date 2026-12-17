@@ -91,7 +91,7 @@ func (ia IDPAccount) String() string {
 	case "Okta":
 		oktaCfg = fmt.Sprintf(`
   DisableSessions: %v
-  DisableRememberDevice: %v`, ia.DisableSessions, ia.DisableSessions)
+  DisableRememberDevice: %v`, ia.DisableSessions, ia.DisableRememberDevice)
 	}
 
 	return fmt.Sprintf(`account {%s%s%s

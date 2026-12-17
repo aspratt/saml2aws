@@ -139,10 +139,15 @@ func TestIDPAccountStringProviderSections(t *testing.T) {
 	})
 	t.Run("okta shows session settings", func(t *testing.T) {
 		a := base
-		a.Provider, a.DisableSessions = "Okta", true
+		a.Provider, a.DisableSessions, a.DisableRememberDevice = "Okta", true, false
 		s := a.String()
 		require.Contains(t, s, "DisableSessions: true")
-		require.Contains(t, s, "DisableRememberDevice:")
+		require.Contains(t, s, "DisableRememberDevice: false")
+
+		a.DisableSessions, a.DisableRememberDevice = false, true
+		s = a.String()
+		require.Contains(t, s, "DisableSessions: false")
+		require.Contains(t, s, "DisableRememberDevice: true")
 	})
 }
 

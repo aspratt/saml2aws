@@ -1,6 +1,9 @@
 package prompter
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -323,4 +326,26 @@ func TestParseResultsStopsAtFirstErrorAndKeepsLastData(t *testing.T) {
 	out, err = ParseResults(strings.NewReader(""))
 	assert.NoError(t, err)
 	assert.Equal(t, "", out)
+}
+
+func TestRealPinentryRunnerRunRaceFree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test")
+	}
+	dir := t.TempDir()
+
+	okBin := filepath.Join(dir, "pinentry-ok")
+	if err := os.WriteFile(okBin, []byte("#!/bin/sh\nprintf 'OK ready\\nD 654321\\nOK\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := NewRealPinentryRunner(okBin).Run("GETPIN\n")
+	assert.NoError(t, err)
+	assert.Equal(t, "654321", out)
+
+	failBin := filepath.Join(dir, "pinentry-fail")
+	if err := os.WriteFile(failBin, []byte("#!/bin/sh\nprintf 'OK ready\\n'\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewRealPinentryRunner(failBin).Run("GETPIN\n")
+	assert.Error(t, err)
 }

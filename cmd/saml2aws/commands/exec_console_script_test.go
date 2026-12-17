@@ -276,6 +276,16 @@ func TestConsole(t *testing.T) {
 		assert.Error(t, Console(newConsoleFlags(e, true, nil)))
 	})
 
+	t.Run("missing SigninToken in federation response returns error", func(t *testing.T) {
+		defer gock.Off()
+		e := newEnv(t)
+		e.writeAccount(t, "https://idp.example.com")
+		e.saveCreds(t, time.Now().Add(time.Hour))
+		mockCallerIdentity(200, callerIdentityXML)
+		gock.New("https://signin.aws.amazon.com").Get("/federation").Reply(200).BodyString(`{"Other":"value"}`)
+		assert.ErrorContains(t, Console(newConsoleFlags(e, true, nil)), "SigninToken")
+	})
+
 	t.Run("expired credentials trigger a login first", func(t *testing.T) {
 		defer gock.Off()
 		e := newEnv(t)

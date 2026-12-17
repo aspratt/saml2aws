@@ -238,9 +238,12 @@ func createAndSaveProfile(filename, profile string, awsCreds *AWSCredentials) er
 		return errors.Wrapf(err, "unable to create %s directory", dirPath)
 	}
 
-	_, err = os.Create(filename)
+	f, err := os.OpenFile(filename, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return errors.Wrapf(err, "unable to create configuration")
+	}
+	if err := f.Close(); err != nil {
+		return errors.Wrapf(err, "unable to close configuration")
 	}
 
 	return saveProfile(filename, profile, awsCreds)
