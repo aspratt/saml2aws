@@ -2,12 +2,20 @@ package pingone
 
 import (
 	"bytes"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/stretchr/testify/require"
+
+	"github.com/versent/saml2aws/v2/pkg/cfg"
+	"github.com/versent/saml2aws/v2/pkg/creds"
 )
 
 var docTests = []struct {
@@ -16,6 +24,10 @@ var docTests = []struct {
 	expected bool
 }{
 	{docIsFormSelectDevice, "example/selectdevice.html", true},
+	{docIsFormDeviceProfiling, "example/deviceprofiling.html", true},
+	{docIsFormDeviceProfiling, "example/selectdevice.html", false},
+	{docIsFormDeviceProfiling, "example/selectdevicebutton.html", false},
+	{docIsFormSelectDevice, "example/deviceprofiling.html", false},
 }
 
 func TestMakeAbsoluteURL(t *testing.T) {
@@ -66,4 +78,42 @@ func TestFindDeviceMap(t *testing.T) {
 			t.Errorf("expected deviceMap %v to be %v", deviceMap, tt.expected)
 		}
 	}
+}
+
+func TestAuthenticateDeviceProfiling(t *testing.T) {
+	profileForm, err := os.ReadFile("example/deviceprofiling.html")
+	require.Nil(t, err)
+
+	posted := make(chan url.Values, 1)
+	var ts *httptest.Server
+	ts = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			// makeBaseURL drops the port, so serve an absolute action for the test server
+			_, _ = w.Write(bytes.ReplaceAll(profileForm, []byte(`action="/`), []byte(`action="`+ts.URL+`/`)))
+		case "/as/device-profile/resume":
+			if r.Method != http.MethodPost || r.ParseForm() != nil {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			posted <- r.PostForm
+			samlResponse := base64.StdEncoding.EncodeToString([]byte("<samlp:Response/>"))
+			_, _ = fmt.Fprintf(w, `<html><body><form method="post" action="%s/saml"><input type="hidden" name="SAMLResponse" value="%s"/></form></body></html>`, ts.URL, samlResponse)
+		default:
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	idpAccount := &cfg.IDPAccount{SkipVerify: true, TargetURL: ts.URL + "/saml"}
+	ac, err := New(idpAccount)
+	require.Nil(t, err)
+
+	got, err := ac.Authenticate(&creds.LoginDetails{URL: ts.URL + "/start", Username: "user", Password: "pass"})
+	require.Nil(t, err)
+	require.Equal(t, base64.StdEncoding.EncodeToString([]byte("<samlp:Response/>")), got)
+
+	form := <-posted
+	require.Equal(t, "00000000-0000-0000-0000-000000000000", form.Get("flowId"))
+	require.Equal(t, "e30=", form.Get("deviceProfile"))
 }
