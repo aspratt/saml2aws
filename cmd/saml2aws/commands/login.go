@@ -357,19 +357,22 @@ func resolveRole(awsRoles []*saml2aws.AWSRole, samlAssertion string, account *cf
 	return role, nil
 }
 
-func loginToStsUsingRole(account *cfg.IDPAccount, role *saml2aws.AWSRole, samlAssertion string) (*awsconfig.AWSCredentials, error) {
-	var endpointTLD string
+// euscRegion is the AWS European Sovereign Cloud region, which aws-sdk-go v1 has no endpoint metadata for.
+const euscRegion = "eusc-de-east-1"
 
-	if account.Region == "eusc-de-east-1" {
-		endpointTLD = ".eu"
-	} else {
-		endpointTLD = ".com"
+// stsEndpointForRegion returns an explicit STS endpoint for partitions the SDK can't
+// resolve itself, or nil to leave resolution (China, GovCloud, FIPS, ...) to the SDK.
+func stsEndpointForRegion(region string) *string {
+	if region == euscRegion {
+		return aws.String("https://sts." + region + ".amazonaws.eu")
 	}
-	endpointURL := "https://sts." + account.Region + ".amazonaws" + endpointTLD
+	return nil
+}
 
+func loginToStsUsingRole(account *cfg.IDPAccount, role *saml2aws.AWSRole, samlAssertion string) (*awsconfig.AWSCredentials, error) {
 	sess, err := session.NewSession(&aws.Config{
 		Region:   &account.Region,
-		Endpoint: aws.String(endpointURL),
+		Endpoint: stsEndpointForRegion(account.Region),
 	})
 	if err != nil {
 		return nil, errors.Wrap(err, "Failed to create session.")
