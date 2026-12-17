@@ -186,3 +186,141 @@ func TestParseOutputShouldReturnCorrectOutput(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, output, "THISISTHERETURN")
 }
+
+// recordingPrompter records every call so dispatch through the package-level
+// helpers can be asserted.
+type recordingPrompter struct {
+	calls []string
+	args  []string
+}
+
+func (r *recordingPrompter) RequestSecurityCode(p string) string {
+	r.calls, r.args = append(r.calls, "RequestSecurityCode"), append(r.args, p)
+	return "code"
+}
+func (r *recordingPrompter) ChooseWithDefault(p, d string, o []string) (string, error) {
+	r.calls, r.args = append(r.calls, "ChooseWithDefault"), append(r.args, d)
+	return d, nil
+}
+func (r *recordingPrompter) Choose(p string, o []string) int {
+	r.calls, r.args = append(r.calls, "Choose"), append(r.args, p)
+	return 1
+}
+func (r *recordingPrompter) StringRequired(p string) string {
+	r.calls, r.args = append(r.calls, "StringRequired"), append(r.args, p)
+	return "req"
+}
+func (r *recordingPrompter) String(p, d string) string {
+	r.calls, r.args = append(r.calls, "String"), append(r.args, d)
+	return "str"
+}
+func (r *recordingPrompter) Password(p string) string {
+	r.calls, r.args = append(r.calls, "Password"), append(r.args, p)
+	return "pw"
+}
+func (r *recordingPrompter) Display(p string) {
+	r.calls, r.args = append(r.calls, "Display"), append(r.args, p)
+}
+
+func useRecordingPrompter(t *testing.T) *recordingPrompter {
+	t.Helper()
+	prev := ActivePrompter
+	rec := &recordingPrompter{}
+	SetPrompter(rec)
+	t.Cleanup(func() { SetPrompter(prev) })
+	return rec
+}
+
+func TestPackageHelpersDispatchToActivePrompter(t *testing.T) {
+	rec := useRecordingPrompter(t)
+
+	assert.Equal(t, "code", RequestSecurityCode("123456"))
+	assert.Equal(t, 1, Choose("pick", []string{"a", "b"}))
+	assert.Equal(t, "req", StringRequired("name"))
+	assert.Equal(t, "str", String("name", "dflt"))
+	assert.Equal(t, "pw", Password("pass"))
+	Display("hello")
+
+	assert.Equal(t, []string{"RequestSecurityCode", "Choose", "StringRequired", "String", "Password", "Display"}, rec.calls)
+	assert.Equal(t, []string{"123456", "pick", "name", "dflt", "pass", "hello"}, rec.args)
+}
+
+func TestChooseWithDefaultFillsEmptyDefaultFromFirstOption(t *testing.T) {
+	rec := useRecordingPrompter(t)
+
+	got, err := ChooseWithDefault("pick", "", []string{"first", "second"})
+	assert.NoError(t, err)
+	assert.Equal(t, "first", got)
+
+	got, err = ChooseWithDefault("pick", "second", []string{"first", "second"})
+	assert.NoError(t, err)
+	assert.Equal(t, "second", got)
+
+	// no options and no default is passed through unchanged
+	got, err = ChooseWithDefault("pick", "", nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "", got)
+
+	assert.Equal(t, []string{"first", "second", ""}, rec.args)
+}
+
+func TestSetPrompterReplacesActive(t *testing.T) {
+	prev := ActivePrompter
+	t.Cleanup(func() { SetPrompter(prev) })
+	fake := &FakeDefaultPrompter{}
+	SetPrompter(fake)
+	assert.Same(t, fake, ActivePrompter)
+}
+
+func TestValidateAndSetPrompterKeepsActiveForDefaults(t *testing.T) {
+	rec := useRecordingPrompter(t)
+	for _, name := range []string{"", "default", "survey"} {
+		assert.NoError(t, ValidateAndSetPrompter(name))
+		assert.Same(t, rec, ActivePrompter, "prompter %q must not replace the active prompter", name)
+	}
+}
+
+func TestValidateAndSetPrompterErrorMessageAndNoChange(t *testing.T) {
+	rec := useRecordingPrompter(t)
+	err := ValidateAndSetPrompter("pinentryfake")
+	assert.EqualError(t, err, "Prompter pinentryfake is not valid.")
+	assert.Same(t, rec, ActivePrompter)
+}
+
+func TestPinentryPrompterSetsBinary(t *testing.T) {
+	p := NewPinentryPrompter("pinentry-tty")
+	runner, ok := p.Runner.(*RealPinentryRunner)
+	assert.True(t, ok)
+	assert.Equal(t, "pinentry-tty", runner.PinentryBin)
+	assert.IsType(t, &CliPrompter{}, p.DefaultPrompter)
+}
+
+func TestPinentryRequestSecurityCodeSendsPromptCommand(t *testing.T) {
+	runner := &FakePinentryRunner{FakeOutput: "654321"}
+	p := &PinentryPrompter{Runner: runner, DefaultPrompter: &FakeDefaultPrompter{}}
+	assert.Equal(t, "654321", p.RequestSecurityCode("000000"))
+	assert.Equal(t, "SETPROMPT Security token [000000]\nGETPIN\n", runner.PassedInput)
+}
+
+type errRunner struct{}
+
+func (errRunner) Run(string) (string, error) { return "", assert.AnError }
+
+func TestPinentryRequestSecurityCodeRunnerErrorYieldsEmpty(t *testing.T) {
+	p := &PinentryPrompter{Runner: errRunner{}, DefaultPrompter: &FakeDefaultPrompter{}}
+	assert.Equal(t, "", p.RequestSecurityCode("000000"))
+}
+
+func TestParseResultsStopsAtFirstErrorAndKeepsLastData(t *testing.T) {
+	out, err := ParseResults(strings.NewReader("OK ready\nD first\nD second\nOK\n"))
+	assert.NoError(t, err)
+	assert.Equal(t, "second", out)
+
+	out, err = ParseResults(strings.NewReader("D partial\nERR 83886179 Operation cancelled <Pinentry>\n"))
+	assert.EqualError(t, err, "Error while running pinentry: 83886179 Operation cancelled <Pinentry>")
+	assert.Equal(t, "", out)
+
+	out, err = ParseResults(strings.NewReader(""))
+	assert.NoError(t, err)
+	assert.Equal(t, "", out)
+}
