@@ -156,6 +156,8 @@ func main() {
 	listRolesFlags := new(flags.LoginExecFlags)
 	listRolesFlags.CommonFlags = commonFlags
 	cmdListRoles.Flag("download-browser-driver", "Automatically download browsers for Browser IDP. (env: SAML2AWS_AUTO_BROWSER_DOWNLOAD)").Envar("SAML2AWS_AUTO_BROWSER_DOWNLOAD").BoolVar(&listRolesFlags.DownloadBrowser)
+	cmdListRoles.Flag("json", "Output roles in JSON format (compact).").BoolVar(&listRolesFlags.JSON)
+	cmdListRoles.Flag("json-pretty", "Output roles in JSON format (pretty-printed).").BoolVar(&listRolesFlags.JSONPretty)
 
 	// `script` command and settings
 	cmdScript := app.Command("script", "Emit a script that will export environment variables.")
