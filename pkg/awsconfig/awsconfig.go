@@ -74,6 +74,11 @@ func (p *CredentialsProvider) Save(awsCreds *AWSCredentials) error {
 		return err
 	}
 
+	// The lock file lives beside the credentials file, so the directory must exist first.
+	if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
+		return errors.Wrapf(err, "unable to create %s directory", filepath.Dir(filename))
+	}
+
 	lock, err := newFileLock(filename)
 	if err != nil {
 		return errors.Wrap(err, "unable to create credentials file lock")
@@ -228,7 +233,7 @@ func createAndSaveProfile(filename, profile string, awsCreds *AWSCredentials) er
 
 	dirPath := filepath.Dir(filename)
 
-	err := os.Mkdir(dirPath, 0700)
+	err := os.MkdirAll(dirPath, 0700)
 	if err != nil {
 		return errors.Wrapf(err, "unable to create %s directory", dirPath)
 	}
@@ -254,6 +259,11 @@ func saveProfile(filename, profile string, awsCreds *AWSCredentials) error {
 	err = iniProfile.ReflectFrom(awsCreds)
 	if err != nil {
 		return err
+	}
+
+	// Write through a symlinked credentials file rather than replacing the link.
+	if resolved, err := filepath.EvalSymlinks(filename); err == nil {
+		filename = resolved
 	}
 
 	// Atomic write: write to temp file then rename to prevent partial writes
