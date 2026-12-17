@@ -198,6 +198,9 @@ AuthProcessor:
 		case strings.Contains(resBodyStr, "SAMLRequest"):
 			logger.Debug("processing SAMLRequest")
 			res, err = ac.processSAMLRequest(res, resBodyStr)
+		case strings.Contains(resBodyStr, "CmsiInterrupt"):
+			logger.Debug("processing CmsiInterrupt")
+			res, err = ac.processCmsiInterrupt(res, resBodyStr)
 		case ac.isHiddenForm(resBodyStr):
 			if samlAssertion, _ = ac.getSamlAssertion(resBodyStr); samlAssertion != "" {
 				logger.Debug("processing a SAMLResponse")
@@ -406,6 +409,38 @@ func (ac *Client) processKmsiInterrupt(res *http.Response, srcBodyStr string) (*
 		return res, errors.Wrap(err, "error retrieving KMSI results")
 	}
 	ac.client.EnableFollowRedirect()
+
+	return res, nil
+}
+
+func (ac *Client) processCmsiInterrupt(res *http.Response, srcBodyStr string) (*http.Response, error) {
+	var convergedResponse *ConvergedResponse
+	var err error
+
+	if err := ac.unmarshalEmbeddedJson(srcBodyStr, &convergedResponse); err != nil {
+		return res, errors.Wrap(err, "CMSI request unmarshal error")
+	}
+
+	formValues := url.Values{}
+	formValues.Set("canary", convergedResponse.Canary)
+	formValues.Set("ContinueAuth", "true")
+	formValues.Set("ctx", convergedResponse.SCtx)
+	formValues.Set(convergedResponse.SFTName, convergedResponse.SFT)
+	formValues.Set("hpgrequestid", convergedResponse.SessionID)
+
+	req, err := http.NewRequest("POST", ac.fullUrl(res, convergedResponse.URLPost), strings.NewReader(formValues.Encode()))
+	if err != nil {
+		return res, errors.Wrap(err, "error building CMSI request")
+	}
+
+	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
+
+	ac.client.DisableFollowRedirect()
+	defer ac.client.EnableFollowRedirect()
+	res, err = ac.client.Do(req)
+	if err != nil {
+		return res, errors.Wrap(err, "error retrieving CMSI results")
+	}
 
 	return res, nil
 }
