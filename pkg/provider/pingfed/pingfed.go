@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -86,9 +87,6 @@ func (ac *Client) follow(ctx context.Context, req *http.Request) (string, error)
 			logger.WithField("type", "saml-response").WithField("saml-response", string(decodedSamlResponse)).Debug("doc detect")
 			return samlResponse, nil
 		}
-	} else if docIsFirst(doc) {
-		logger.WithField("type", "first form adapter").Debug("doc detect")
-		handler = ac.handleFirst
 	} else if docIsFormSamlRequest(doc) {
 		logger.WithField("type", "saml-request").Debug("doc detect")
 		handler = ac.handleFormRedirect
@@ -100,6 +98,11 @@ func (ac *Client) follow(ctx context.Context, req *http.Request) (string, error)
 		handler = ac.handleFormRedirect
 	} else if docIsLogin(doc) {
 		logger.WithField("type", "login").Debug("doc detect")
+		// A login form that comes back carrying a server error means the credentials
+		// were refused. Submitting them again would loop, so report it instead.
+		if msg, ok := docAuthFailure(doc); ok {
+			return "", errors.New(msg)
+		}
 		handler = ac.handleLogin
 	} else if docIsCheckWebAuthn(doc) {
 		logger.WithField("type", "check-webauthn").Debug("doc detect")
@@ -125,8 +128,19 @@ func (ac *Client) follow(ctx context.Context, req *http.Request) (string, error)
 	} else if docIsRefresh(doc) {
 		logger.WithField("type", "refresh").Debug("doc detect")
 		handler = ac.handleRefresh
+	} else if docIsFirst(doc) {
+		// Last on purpose: the identifier-first page only needs handling when no
+		// other handler claims the document, so pages that worked before cannot
+		// be re-routed here.
+		logger.WithField("type", "first form adapter").Debug("doc detect")
+		handler = ac.handleFirst
 	}
 	if handler == nil {
+		// Only a document nothing else claimed is inspected for an error message, so
+		// a working flow never reaches this check.
+		if msg, ok := docAuthFailure(doc); ok {
+			return "", errors.New(msg)
+		}
 		html, _ := doc.Selection.Html()
 		logger.WithField("doc", html).Debug("Unknown document type")
 		return "", fmt.Errorf("Unknown document type")
@@ -205,7 +219,16 @@ func (ac *Client) handleOTP(ctx context.Context, doc *goquery.Document, requestU
 		}
 	}
 
-	token := prompter.StringRequired("Enter passcode")
+	var token string
+	// A token supplied up front (--mfa-token) is used once; if it is rejected the
+	// OTP page comes back and the user is prompted rather than resending it.
+	loginDetails, _ := ctx.Value(ctxKey("login")).(*creds.LoginDetails)
+	if loginDetails != nil && loginDetails.MFAToken != "" && ctx.Value(ctxKey("mfa-token-used")) == nil {
+		token = loginDetails.MFAToken
+		ctx = context.WithValue(ctx, ctxKey("mfa-token-used"), true)
+	} else {
+		token = prompter.StringRequired("Enter passcode")
+	}
 	form.Values.Set("otp", token)
 	req, err := form.BuildRequest()
 	return ctx, req, err
@@ -383,6 +406,21 @@ func docIsRefresh(doc *goquery.Document) bool {
 
 func extractSAMLResponse(doc *goquery.Document) (v string, ok bool) {
 	return doc.Find("input[name=\"SAMLResponse\"]").Attr("value")
+}
+
+// docAuthFailure returns the message PingFederate shows when a sign-in is refused
+// or the account is locked. Empty or whitespace-only elements are not failures.
+func docAuthFailure(doc *goquery.Document) (string, bool) {
+	if msg := strings.Join(strings.Fields(doc.Find(".ping-error").Text()), " "); msg != "" {
+		return msg, true
+	}
+	if blocked := doc.Find(".window.settings.blocked"); blocked.Size() > 0 {
+		if msg := strings.Join(strings.Fields(blocked.Find(".error-text .text").Text()), " "); msg != "" {
+			return msg, true
+		}
+		return "account is locked or blocked", true
+	}
+	return "", false
 }
 
 // ensures given url is an absolute URL. if not, it will be combined with the base URL

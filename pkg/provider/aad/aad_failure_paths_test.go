@@ -1,14 +1,39 @@
 package aad
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"testing"
+	"text/template"
 
 	"github.com/stretchr/testify/require"
 )
+
+// writeCmsiInterrupt serves the generated KmsiInterrupt fixture with the page id
+// renamed, which is the only difference between the KMSI and CMSI interrupt pages.
+func writeCmsiInterrupt(t *testing.T, w http.ResponseWriter, r *http.Request, variableFixture FixtureData) {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/KmsiInterrupt.html")
+	require.Nil(t, err)
+	tpl, err := template.New("cmsi").Parse(string(bytes.ReplaceAll(raw, []byte("Kmsi"), []byte("Cmsi"))))
+	require.Nil(t, err)
+	var out bytes.Buffer
+	require.Nil(t, tpl.Execute(&out, responseFixtures(r.Host, variableFixture)))
+	_, _ = w.Write(out.Bytes())
+}
+
+func writeInterrupt(t *testing.T, w http.ResponseWriter, r *http.Request, page string, variableFixture FixtureData) {
+	t.Helper()
+	if page == "CmsiInterrupt.html" {
+		writeCmsiInterrupt(t, w, r, variableFixture)
+		return
+	}
+	writeFixtureBytes(t, w, r, page, variableFixture)
+}
 
 // loginServer serves the shared sign-in steps, then hands /defaultLogin to the
 // supplied handler so each test controls only the page under test.
@@ -45,7 +70,7 @@ func Test_Authenticate_CmsiInterrupt(t *testing.T) {
 	fixtureData := genFixtureData()
 	forms := make(chan url.Values, 1)
 	ts := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
-		writeFixtureBytes(t, w, r, "CmsiInterrupt.html", FixtureData{UrlPost: "/cmsi"})
+		writeCmsiInterrupt(t, w, r, FixtureData{UrlPost: "/cmsi"})
 	}, map[string]http.HandlerFunc{
 		"/cmsi": func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost || r.ParseForm() != nil {
@@ -119,7 +144,7 @@ func Test_Authenticate_PasswordExpired(t *testing.T) {
 		t.Run(page, func(t *testing.T) {
 			posted := false
 			ts := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
-				writeFixtureBytes(t, w, r, page, FixtureData{UrlPost: "/common/SSPR/End"})
+				writeInterrupt(t, w, r, page, FixtureData{UrlPost: "/common/SSPR/End"})
 			}, map[string]http.HandlerFunc{
 				"/common/SSPR/End": func(w http.ResponseWriter, r *http.Request) {
 					posted = true
