@@ -190,6 +190,8 @@ func TestChallengePage(t *testing.T) {
 }
 
 func TestSMSChallengePage(t *testing.T) {
+	prev := prompter.ActivePrompter
+	t.Cleanup(func() { prompter.SetPrompter(prev) })
 	pr := &mocks.Prompter{}
 	prompter.SetPrompter(pr)
 	pr.Mock.On("StringRequired", "Enter SMS token: G-").Return("000000")
