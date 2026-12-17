@@ -269,6 +269,14 @@ func TestExtractDevicePushExtraNumber(t *testing.T) {
 	require.Nil(t, err)
 	require.Equal(t, "89", extractDevicePushExtraNumber(doc1))
 
+	// legacy markup (div instead of samp) must keep working
+	legacy := bytes.ReplaceAll(data1, []byte("<samp "), []byte("<div "))
+	legacy = bytes.ReplaceAll(legacy, []byte("</samp>"), []byte("</div>"))
+	require.NotEqual(t, data1, legacy)
+	docLegacy, err := goquery.NewDocumentFromReader(bytes.NewReader(legacy))
+	require.Nil(t, err)
+	require.Equal(t, "89", extractDevicePushExtraNumber(docLegacy))
+
 	// same page after Google renamed the jsname attributes
 	data1 = bytes.ReplaceAll(data1, []byte(`jsname="feLNVc"`), []byte(`jsname="Xx9yZz"`))
 	doc1, err = goquery.NewDocumentFromReader(bytes.NewReader(data1))
