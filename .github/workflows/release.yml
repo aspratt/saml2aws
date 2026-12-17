@@ -27,12 +27,12 @@ jobs:
     permissions: write-all
     steps:
       - name: Check out code into the Go module directory
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Go 1.x
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: "go.mod"
 
@@ -89,13 +89,13 @@ jobs:
           echo "ASSET=saml2aws_${VERSION}_windows_amd64.zip" >> $GITHUB_ENV
 
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Retrieve the release asset
         id: asset
-        uses: robinraju/release-downloader@a96f54c1b5f5e09e47d9504526e96febd949d4c2 # v1.11
+        uses: robinraju/release-downloader@28fc21f50d76778e7023361aa1f863e717d3d56f # v1.13
         with:
           repository: ${{ github.repository }}
           tag: ${{ env.VER_TAG }}
@@ -114,7 +114,7 @@ jobs:
           cat "${INSTALLER}/wix.sh" | docker run --rm -i -e VERSION -v "${INSTALLER}:/wix" ${WIXIMG} /bin/sh
 
       - name: Upload the asset to the release
-        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v0.2.2.1.2.2.15 / v2.2.1
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ env.VER_TAG }}
           files: ${{ env.INSTALLER }}/out/*.msi
@@ -125,9 +125,13 @@ jobs:
     permissions:
       contents: write
     needs: [release]
+    # Stable tags only: a tag containing '-' (-beta.N, -fork.N) is a pre-release
+    # and must never be pushed to Chocolatey.
     if: >- # https://github.com/actions/runner/issues/491
       always() &&
-      (needs.release.result == 'success' || needs.release.result == 'skipped')
+      (needs.release.result == 'success' || needs.release.result == 'skipped') &&
+      !contains(github.ref_name, '-') &&
+      !contains(github.event.inputs.tag, '-')
     steps:
       - name: Normalize tag values
         shell: bash
@@ -144,7 +148,7 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_ENV
 
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 

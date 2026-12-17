@@ -24,5 +24,7 @@ archives:
     files:
       - LICENSE.md
       - README.md
+release:
+  prerelease: auto
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_darwin_checksums.txt"
