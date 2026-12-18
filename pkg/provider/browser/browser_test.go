@@ -317,3 +317,64 @@ func TestPrepareStorageStatePathWrapsError(t *testing.T) {
 		assert.Contains(t, err.Error(), "creating storageState directory")
 	}
 }
+
+func clearProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"ALL_PROXY", "all_proxy",
+		"HTTPS_PROXY", "https_proxy",
+		"HTTP_PROXY", "http_proxy",
+		"NO_PROXY", "no_proxy",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestProxyFromEnv(t *testing.T) {
+	t.Run("unset returns nil", func(t *testing.T) {
+		clearProxyEnv(t)
+		assert.Nil(t, proxyFromEnv())
+	})
+
+	t.Run("precedence and NO_PROXY bypass", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTP_PROXY", "http://http-proxy:8080")
+		t.Setenv("HTTPS_PROXY", "http://https-proxy:8443")
+		t.Setenv("NO_PROXY", "localhost,127.0.0.1,.corp.internal")
+
+		got := proxyFromEnv()
+		require.NotNil(t, got)
+		assert.Equal(t, "http://https-proxy:8443", got.Server)
+		require.NotNil(t, got.Bypass)
+		assert.Equal(t, "localhost,127.0.0.1,.corp.internal", *got.Bypass)
+		assert.Nil(t, got.Username)
+		assert.Nil(t, got.Password)
+	})
+
+	t.Run("lowercase no_proxy fallback and whitespace ignored", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("ALL_PROXY", "socks5://127.0.0.1:1080")
+		t.Setenv("NO_PROXY", "   ")
+		t.Setenv("no_proxy", "idp.internal")
+
+		got := proxyFromEnv()
+		require.NotNil(t, got)
+		assert.Equal(t, "socks5://127.0.0.1:1080", got.Server)
+		require.NotNil(t, got.Bypass)
+		assert.Equal(t, "idp.internal", *got.Bypass)
+	})
+
+	t.Run("splits embedded proxy credentials", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "http://alice:s3cr%40t@proxy.example.com:8080")
+
+		got := proxyFromEnv()
+		require.NotNil(t, got)
+		assert.Equal(t, "http://proxy.example.com:8080", got.Server)
+		require.NotNil(t, got.Username)
+		assert.Equal(t, "alice", *got.Username)
+		require.NotNil(t, got.Password)
+		assert.Equal(t, "s3cr@t", *got.Password)
+		assert.Nil(t, got.Bypass)
+	})
+}
