@@ -264,9 +264,11 @@ var autoFill = func(page playwright.Page, loginDetails *creds.LoginDetails) erro
 	}
 
 	if !passwordVisible {
-		err = submit(page, usernameField)
-		if err != nil {
-			return err
+		if usernameVisible && loginDetails.Username != "" {
+			err = submit(page, usernameField)
+			if err != nil {
+				return err
+			}
 		}
 		err = passwordField.WaitFor(playwright.LocatorWaitForOptions{
 			State: playwright.WaitForSelectorStateVisible,
@@ -336,15 +338,18 @@ func (cl *Client) Validate(loginDetails *creds.LoginDetails) error {
 }
 
 // proxyFromEnv sets the Playwright browser proxy from the first non-empty value among
-// ALL_PROXY, HTTPS_PROXY, HTTP_PROXY (each checked uppercase then lowercase), in that order.
-// Empty or whitespace-only values are ignored. Other saml2aws providers use Go's HTTP client
-// and respect the same variables via http.ProxyFromEnvironment.
+// ALL_PROXY, HTTPS_PROXY, HTTP_PROXY (each checked uppercase then lowercase), in that order,
+// along with NO_PROXY / no_proxy for Bypass. Embedded credentials in the proxy URL are split
+// into Username and Password fields as Playwright requires. Empty or whitespace-only values
+// are ignored. Other saml2aws providers use Go's HTTP client and respect the same variables
+// via http.ProxyFromEnvironment.
 func proxyFromEnv() *playwright.Proxy {
 	keys := []string{
 		"ALL_PROXY", "all_proxy",
 		"HTTPS_PROXY", "https_proxy",
 		"HTTP_PROXY", "http_proxy",
 	}
+	var raw string
 	for _, key := range keys {
 		v, ok := os.LookupEnv(key)
 		if !ok {
@@ -354,9 +359,39 @@ func proxyFromEnv() *playwright.Proxy {
 		if v == "" {
 			continue
 		}
-		return &playwright.Proxy{Server: v}
+		raw = v
+		break
 	}
-	return nil
+	if raw == "" {
+		return nil
+	}
+
+	proxy := &playwright.Proxy{Server: raw}
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		if username := u.User.Username(); username != "" {
+			proxy.Username = playwright.String(username)
+		}
+		if password, ok := u.User.Password(); ok {
+			proxy.Password = playwright.String(password)
+		}
+		u.User = nil
+		proxy.Server = u.String()
+	}
+
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		v, ok := os.LookupEnv(key)
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		proxy.Bypass = playwright.String(v)
+		break
+	}
+
+	return proxy
 }
 
 func (cl *Client) expectRequestTimeout() playwright.PageExpectRequestOptions {
