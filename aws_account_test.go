@@ -47,6 +47,8 @@ func TestParseAWSAccountsSingleRoleRedirect(t *testing.T) {
 
 	account := accounts[0]
 	assert.Equal(t, "Account: 123123123123", account.Name)
+	assert.Equal(t, "123123123123", account.AccountNumber)
+	assert.Equal(t, "", account.AccountAlias)
 	require.Len(t, account.Roles, 1)
 	assert.Equal(t, "arn:aws:iam::123123123123:role/AWS-Admin-CloudOPSBuild", account.Roles[0].RoleARN)
 	assert.Equal(t, "AWS-Admin-CloudOPSBuild", account.Roles[0].Name)

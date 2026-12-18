@@ -96,7 +96,7 @@ func accountsFromAssertion(samlAssertion string) ([]*AWSAccount, error) {
 
 		account, ok := byID[id]
 		if !ok {
-			account = &AWSAccount{Name: "Account: " + id}
+			account = &AWSAccount{Name: "Account: " + id, AccountNumber: id}
 			byID[id] = account
 			accounts = append(accounts, account)
 		}
