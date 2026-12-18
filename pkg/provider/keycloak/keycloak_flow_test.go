@@ -15,7 +15,6 @@ import (
 	"github.com/versent/saml2aws/v2/pkg/cfg"
 	"github.com/versent/saml2aws/v2/pkg/creds"
 	"github.com/versent/saml2aws/v2/pkg/prompter"
-	"github.com/versent/saml2aws/v2/pkg/provider"
 )
 
 func flowLoginPage(action string) string {
@@ -35,13 +34,8 @@ func flowSAMLPage(value string) string {
 
 func newFlowClient(t *testing.T) *Client {
 	t.Helper()
-	kc := &Client{client: &provider.HTTPClient{
-		Client:  http.Client{},
-		Options: &provider.HTTPClientOptions{IsWithRetries: false},
-	}}
-	v, err := CustomizeAuthErrorValidator(&cfg.IDPAccount{})
+	kc, err := New(&cfg.IDPAccount{})
 	require.NoError(t, err)
-	kc.authErrorValidator = v
 	return kc
 }
 
@@ -109,18 +103,18 @@ func TestUpdateOTPFormDataSelectsCurrentCredential(t *testing.T) {
 func TestAuthenticate_LoginSuccessSendsCredentialsAndCookies(t *testing.T) {
 	var ts *httptest.Server
 	var gotForm url.Values
-	var gotCookie string
+	var gotCookies []*http.Cookie
 	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			http.SetCookie(w, &http.Cookie{Name: "AUTH_SESSION_ID", Value: "sess-1"})
+			http.SetCookie(w, &http.Cookie{Name: "EXPIRED_COOKIE", Value: "old", MaxAge: -1})
+			http.SetCookie(w, &http.Cookie{Name: "OTHER_PATH", Value: "nope", Path: "/other"})
 			_, _ = w.Write([]byte(flowLoginPage(ts.URL + "/submit")))
 			return
 		}
 		_ = r.ParseForm()
 		gotForm = r.PostForm
-		if c, err := r.Cookie("AUTH_SESSION_ID"); err == nil {
-			gotCookie = c.Value
-		}
+		gotCookies = r.Cookies()
 		_, _ = w.Write([]byte(flowSAMLPage("saml-ok")))
 	}))
 	defer ts.Close()
@@ -132,7 +126,9 @@ func TestAuthenticate_LoginSuccessSendsCredentialsAndCookies(t *testing.T) {
 	require.Equal(t, "alice", gotForm.Get("username"))
 	require.Equal(t, "s3cret", gotForm.Get("password"))
 	require.Equal(t, "cid", gotForm.Get("credentialId"))
-	require.Equal(t, "sess-1", gotCookie)
+	require.Len(t, gotCookies, 1, "cookies must not be duplicated and expired/other-path cookies must not be sent")
+	require.Equal(t, "AUTH_SESSION_ID", gotCookies[0].Name)
+	require.Equal(t, "sess-1", gotCookies[0].Value)
 }
 
 func TestAuthenticate_PromptsForOTPWhenNoTokenSupplied(t *testing.T) {
@@ -335,11 +331,11 @@ func TestDoAuthenticate_ErrorPaths(t *testing.T) {
 func TestPostFormRequestErrors(t *testing.T) {
 	kc := newFlowClient(t)
 
-	_, err := kc.postLoginForm("http://bad host/\x7f", url.Values{}, nil)
+	_, err := kc.postLoginForm("http://bad host/\x7f", url.Values{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "error building authentication request")
 
-	_, err = kc.postLoginForm(closedServerURL(), url.Values{}, nil)
+	_, err = kc.postLoginForm(closedServerURL(), url.Values{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "error retrieving login form")
 
