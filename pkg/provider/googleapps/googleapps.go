@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -380,6 +381,15 @@ func (kc *Client) loadChallengePage(submitURL string, referer string, authForm u
 
 			return kc.loadResponsePage(secondActionURL, submitURL, responseForm)
 
+		case strings.Contains(secondActionURL, "challenge/skotp"): // handle one-time HOTP challenge
+			log.Println("Get a one-time code by visiting https://g.co/sc on another device where you can use your security key")
+			var token = prompter.RequestSecurityCode("000 000")
+
+			responseForm.Set("Pin", token)
+			responseForm.Set("TrustDevice", "on") // Don't ask again on this computer
+
+			return kc.loadResponsePage(secondActionURL, submitURL, responseForm)
+
 		case strings.Contains(secondActionURL, "challenge/sk"): // handle u2f challenge
 			facetComponents, err := url.Parse(secondActionURL)
 			if err != nil {
@@ -388,6 +398,9 @@ func (kc *Client) loadChallengePage(submitURL string, referer string, authForm u
 			facet := facetComponents.Scheme + "://" + facetComponents.Host
 			challengeNonce := responseForm.Get("id-challenge")
 			appID, data := extractKeyHandles(doc, challengeNonce)
+			if len(data) == 0 {
+				return nil, errors.New("no U2F key handles found in challenge")
+			}
 			u2fClient, err := NewU2FClient(challengeNonce, appID, facet, data[0], &U2FDeviceFinder{})
 			if err != nil {
 				return nil, errors.Wrap(err, "Failed to prompt for second factor.")
@@ -439,15 +452,6 @@ func (kc *Client) loadChallengePage(submitURL string, referer string, authForm u
 				return nil, errors.Wrap(err, "error reading new line \\n")
 			}
 			responseForm.Set("TrustDevice", "on") // Don't ask again on this computer
-			return kc.loadResponsePage(secondActionURL, submitURL, responseForm)
-
-		case strings.Contains(secondActionURL, "challenge/skotp"): // handle one-time HOTP challenge
-			log.Println("Get a one-time code by visiting https://g.co/sc on another device where you can use your security key")
-			var token = prompter.RequestSecurityCode("000 000")
-
-			responseForm.Set("Pin", token)
-			responseForm.Set("TrustDevice", "on") // Don't ask again on this computer
-
 			return kc.loadResponsePage(secondActionURL, submitURL, responseForm)
 		}
 
@@ -803,10 +807,26 @@ func isAppId(val string) string {
 	return appId
 }
 
+var extraNumberRegex = regexp.MustCompile(`^\d{1,3}$`)
+
 func extractDevicePushExtraNumber(doc *goquery.Document) string {
 	extraNumber := ""
-	doc.Find("div[jsname=feLNVc]").Each(func(_ int, s *goquery.Selection) {
+	// div (older markup) or samp (current markup)
+	doc.Find("[jsname=feLNVc]").Each(func(_ int, s *goquery.Selection) {
 		extraNumber = s.Text()
+	})
+	if extraNumber != "" {
+		return extraNumber
+	}
+
+	// Google renames its jsname attributes, fall back to the element holding only the number
+	doc.Find("samp, b, form#challenge *").Not("script, style, input").EachWithBreak(func(_ int, s *goquery.Selection) bool {
+		text := strings.TrimSpace(s.Text())
+		if s.Children().Length() == 0 && extraNumberRegex.MatchString(text) {
+			extraNumber = text
+			return false
+		}
+		return true
 	})
 	return extraNumber
 }

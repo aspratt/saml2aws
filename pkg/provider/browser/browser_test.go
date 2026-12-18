@@ -170,6 +170,30 @@ func TestGetSAMLResponse(t *testing.T) {
 	// assert.Equal(t, samlp, samlResp)
 }
 
+type fakePageNavigator struct {
+	url     string
+	options []playwright.PageGotoOptions
+}
+
+func (f *fakePageNavigator) Goto(url string, options ...playwright.PageGotoOptions) (playwright.Response, error) {
+	f.url = url
+	f.options = options
+	return nil, nil
+}
+
+func TestNavigateToLoginPageWaitsForCommit(t *testing.T) {
+	page := &fakePageNavigator{}
+	loginURL := "https://idp.example.com/login"
+
+	err := navigateToLoginPage(page, loginURL)
+
+	require.NoError(t, err)
+	assert.Equal(t, loginURL, page.url)
+	require.Len(t, page.options, 1)
+	require.NotNil(t, page.options[0].WaitUntil)
+	assert.Equal(t, *playwright.WaitUntilStateCommit, *page.options[0].WaitUntil)
+}
+
 func TestExpectRequestOptions(t *testing.T) {
 	timeout := float64(100000)
 	idpAccount := cfg.IDPAccount{
@@ -210,6 +234,7 @@ func TestAutoFill(t *testing.T) {
 		"example/loginpage.html",
 		"example/loginpage-button-submit.html",
 		"example/loginpage-without-submit.html",
+		"example/loginpage-multi-step.html",
 	}
 	// iterate over each login page
 	for _, pageLocation := range pageLocations {
@@ -232,7 +257,7 @@ func TestAutoFill(t *testing.T) {
 
 		username, _ := page.Locator("input[name='username']").First().InputValue()
 		assert.Equal(t, "golang", username)
-		password, _ := page.Locator("input[type='password']").First().InputValue()
+		password, _ := page.Locator("input[name='password']").First().InputValue()
 		assert.Equal(t, "gopher", password)
 
 		result, _ := page.Locator("div#result").Evaluate("el => el.innerText", nil)
@@ -291,4 +316,65 @@ func TestPrepareStorageStatePathWrapsError(t *testing.T) {
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "creating storageState directory")
 	}
+}
+
+func clearProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"ALL_PROXY", "all_proxy",
+		"HTTPS_PROXY", "https_proxy",
+		"HTTP_PROXY", "http_proxy",
+		"NO_PROXY", "no_proxy",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestProxyFromEnv(t *testing.T) {
+	t.Run("unset returns nil", func(t *testing.T) {
+		clearProxyEnv(t)
+		assert.Nil(t, proxyFromEnv())
+	})
+
+	t.Run("precedence and NO_PROXY bypass", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTP_PROXY", "http://http-proxy:8080")
+		t.Setenv("HTTPS_PROXY", "http://https-proxy:8443")
+		t.Setenv("NO_PROXY", "localhost,127.0.0.1,.corp.internal")
+
+		got := proxyFromEnv()
+		require.NotNil(t, got)
+		assert.Equal(t, "http://https-proxy:8443", got.Server)
+		require.NotNil(t, got.Bypass)
+		assert.Equal(t, "localhost,127.0.0.1,.corp.internal", *got.Bypass)
+		assert.Nil(t, got.Username)
+		assert.Nil(t, got.Password)
+	})
+
+	t.Run("lowercase no_proxy fallback and whitespace ignored", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("ALL_PROXY", "socks5://127.0.0.1:1080")
+		t.Setenv("NO_PROXY", "   ")
+		t.Setenv("no_proxy", "idp.internal")
+
+		got := proxyFromEnv()
+		require.NotNil(t, got)
+		assert.Equal(t, "socks5://127.0.0.1:1080", got.Server)
+		require.NotNil(t, got.Bypass)
+		assert.Equal(t, "idp.internal", *got.Bypass)
+	})
+
+	t.Run("splits embedded proxy credentials", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "http://alice:s3cr%40t@proxy.example.com:8080")
+
+		got := proxyFromEnv()
+		require.NotNil(t, got)
+		assert.Equal(t, "http://proxy.example.com:8080", got.Server)
+		require.NotNil(t, got.Username)
+		assert.Equal(t, "alice", *got.Username)
+		require.NotNil(t, got.Password)
+		assert.Equal(t, "s3cr@t", *got.Password)
+		assert.Nil(t, got.Bypass)
+	})
 }

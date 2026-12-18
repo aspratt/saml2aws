@@ -1,10 +1,10 @@
 # Builds saml2aws from the checkout exactly as it is and runs the unit and
 # integration tests. Build context: the repository root.
 
-# No golang:1.27.3 image is published yet; start from the newest bookworm
+# No golang:1.27.5 image is published yet; start from the newest bookworm
 # image and let Go fetch the exact toolchain go.mod asks for (checksum-verified).
 FROM golang:1.27.1-bookworm
-ENV GOTOOLCHAIN=go1.27.3 CGO_ENABLED=1
+ENV GOTOOLCHAIN=go1.27.5 CGO_ENABLED=1
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -15,5 +15,5 @@ RUN go version && go mod download
 RUN go run github.com/mxschmitt/playwright-go/cmd/playwright install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/*
 COPY . .
-RUN go version | grep -q 'go1.27.3 ' \
+RUN go version | grep -q 'go1.27.5 ' \
  && go build -o /usr/local/bin/saml2aws ./cmd/saml2aws && saml2aws --version

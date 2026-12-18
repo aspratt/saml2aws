@@ -56,6 +56,8 @@ archives:
       - LICENSE.md
       - README.md
     name_template: "{{ .ProjectName }}_static_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+release:
+  prerelease: auto
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
 dockers:
@@ -67,9 +69,9 @@ dockers:
     - saml2aws-static
     image_templates:
       - ghcr.io/{{ .Env.IMAGE_NAME }}:{{ .Version }}-amd64
-      - ghcr.io/{{ .Env.IMAGE_NAME }}:latest-amd64
+      - '{{ if not .Prerelease }}ghcr.io/{{ .Env.IMAGE_NAME }}:latest-amd64{{ end }}'
     build_flag_templates:
-        - "--build-arg=BASE_IMAGE_ARCH=static-debian11"
+        - "--build-arg=BASE_IMAGE_ARCH=static-debian12"
         - "--platform=linux/amd64"
   - id: arm64
     goos: linux
@@ -79,16 +81,19 @@ dockers:
     - saml2aws-static
     image_templates:
       - ghcr.io/{{ .Env.IMAGE_NAME }}:{{ .Version }}-arm64
-      - ghcr.io/{{ .Env.IMAGE_NAME }}:latest-arm64
+      - '{{ if not .Prerelease }}ghcr.io/{{ .Env.IMAGE_NAME }}:latest-arm64{{ end }}'
     build_flag_templates:
-        - "--build-arg=BASE_IMAGE_ARCH=static:latest-arm64"
+        - "--build-arg=BASE_IMAGE_ARCH=static-debian12"
         - "--platform=linux/arm64"
 docker_manifests:
   - name_template: ghcr.io/{{ .Env.IMAGE_NAME }}:{{ .Version }}
     image_templates:
     - ghcr.io/{{ .Env.IMAGE_NAME }}:{{ .Version }}-amd64
     - ghcr.io/{{ .Env.IMAGE_NAME }}:{{ .Version }}-arm64
+  # skip_push: auto skips this manifest for pre-release tags (-beta.N, -fork.N),
+  # so they never move :latest.
   - name_template: ghcr.io/{{ .Env.IMAGE_NAME }}:latest
+    skip_push: auto
     image_templates:
     - ghcr.io/{{ .Env.IMAGE_NAME }}:latest-amd64
     - ghcr.io/{{ .Env.IMAGE_NAME }}:latest-arm64

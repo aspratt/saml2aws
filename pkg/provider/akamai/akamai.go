@@ -133,7 +133,7 @@ func (oc *Client) Authenticate(loginDetails *creds.LoginDetails) (string, error)
 
 	xsrfToken, ok := doc.Find("input[id=\"xsrf\"]").Attr("value")
 	if !ok {
-		return samlAssertion, errors.Wrap(err, "unable to locate xsrf token in html")
+		return samlAssertion, errors.New("unable to locate xsrf token in html")
 	}
 
 	// Send login request to Akamai
@@ -169,7 +169,7 @@ func (oc *Client) Authenticate(loginDetails *creds.LoginDetails) (string, error)
 	if authStatus != "200" {
 		authFailReason := gjson.Get(resp, "msg").String()
 		log.Printf("Login Failed %s", authFailReason)
-		return samlAssertion, errors.Wrap(err, "Login Failure")
+		return samlAssertion, errors.New("Login Failure")
 	}
 
 	// Send saml navigate request to Akamai
@@ -207,7 +207,7 @@ func (oc *Client) Authenticate(loginDetails *creds.LoginDetails) (string, error)
 		}
 	} else if mfaStatus == "register" {
 		log.Println("MFA is enabled but not registered for user. Register MFA by accessing EAA IDP from Browser")
-		return samlAssertion, errors.Wrap(err, "register mfa by logging to IDP")
+		return samlAssertion, errors.New("register mfa by logging to IDP")
 	}
 
 	/* MFA is done call navigate again */
@@ -246,7 +246,7 @@ func (oc *Client) Authenticate(loginDetails *creds.LoginDetails) (string, error)
 
 	samlAssertion, ok = doc.Find("input[name=\"SAMLResponse\"]").Attr("value")
 	if !ok {
-		return samlAssertion, errors.Wrap(err, "unable to locate SAMLResponse in html")
+		return samlAssertion, errors.New("unable to locate SAMLResponse in html")
 	}
 
 	logger.Debug("auth complete")
@@ -275,7 +275,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 	mfaConfigData := gjson.GetBytes(body, "mfa.config.options")
 	if mfaConfigData.Index == 0 {
 		log.Println("Mfa Config option not found")
-		return errors.Wrap(err, "Mfa not configured ")
+		return errors.New("Mfa not configured ")
 	}
 
 	/* Mfa config data present or not check otherwise return directly */
@@ -325,7 +325,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 			mfaOption = prompter.Choose("Select which MFA option to use", mfaDisplayOptions)
 			mfaUserOption = mfaOptions[mfaOption].UserMfaOption
 		} else if mfaDisplayNum == 1 {
-			mfaUserOption = mfaOptions[1].UserMfaOption
+			mfaUserOption = mfaOptions[0].UserMfaOption
 		} else if mfaDisplayNum == 0 && mfaConfiguredSupported != 1 {
 			return errors.New("unsupported mfa provider")
 		}
@@ -384,7 +384,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 			mfaResStatus := gjson.GetBytes(body, "status").String()
 
 			if mfaResStatus != "200" {
-				return errors.Wrap(err, "Unable to send mfa token")
+				return errors.New("Unable to send mfa token")
 			}
 
 		}
@@ -420,7 +420,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 
 		mfaResStatus = gjson.GetBytes(body, "status").String()
 		if mfaResStatus != "200" {
-			return errors.Wrap(err, "Unable to verify mfa token")
+			return errors.New("Unable to verify mfa token")
 		}
 
 		return nil
@@ -432,6 +432,9 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 		duoHost := gjson.GetBytes(mfaSettingData, duoSettings).Get("duo_host").String()
 		duoSignature := gjson.GetBytes(mfaSettingData, duoSettings).Get("token").String()
 		duoSignatures := strings.Split(duoSignature, ":")
+		if len(duoSignatures) < 2 {
+			return errors.New("invalid duo signature token")
+		}
 
 		//duoSignatures[0] = TX
 		//duoSignatures[1] = APP
@@ -471,7 +474,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 
 		duoSID, ok := doc.Find("input[name=\"sid\"]").Attr("value")
 		if !ok {
-			return errors.Wrap(err, "unable to locate sid in duo response")
+			return errors.New("unable to locate sid in duo response")
 		}
 		duoSID = html.UnescapeString(duoSID)
 
@@ -533,7 +536,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 		duoTxStat := gjson.Get(resp, "stat").String()
 		duoTxID := gjson.Get(resp, "response.txid").String()
 		if duoTxStat != "OK" {
-			return errors.Wrap(err, "error authenticating duo mfa device")
+			return errors.New("error authenticating duo mfa device")
 		}
 
 		// get duo cookie
@@ -597,7 +600,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 				log.Println(gjson.Get(resp, "response.status").String())
 
 				if duoTxResult == "FAILURE" {
-					return errors.Wrap(err, "failed to authenticate device")
+					return errors.New("failed to authenticate device")
 				}
 
 				if duoTxResult == "SUCCESS" {
@@ -627,7 +630,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 		resp = string(body)
 		duoTxCookie := gjson.Get(resp, "response.cookie").String()
 		if duoTxCookie == "" {
-			return errors.Wrap(err, "duoResultSubmit: Unable to get response.cookie")
+			return errors.New("duoResultSubmit: Unable to get response.cookie")
 		}
 
 		// callback to Akamai to verify
@@ -662,7 +665,7 @@ func verifyMfa(oc *Client, akamaiOrgHost string, loginDetails *creds.LoginDetail
 
 		mfaResStatus := gjson.GetBytes(body, "status").String()
 		if mfaResStatus != "200" {
-			return errors.Wrap(err, "Unable to verify mfa token")
+			return errors.New("Unable to verify mfa token")
 		}
 
 		return nil

@@ -33,8 +33,10 @@ func PromptForConfigurationDetails(idpAccount *cfg.IDPAccount) error {
 			return errors.Wrap(err, "error selecting mfa")
 		}
 
-	} else {
+	} else if len(mfas) == 1 {
 		idpAccount.MFA = mfas[0]
+	} else {
+		idpAccount.MFA = ""
 	}
 
 	idpAccount.Profile = prompter.String("AWS Profile", idpAccount.Profile)

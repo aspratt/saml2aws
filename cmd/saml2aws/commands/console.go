@@ -148,8 +148,8 @@ func federatedLogin(creds *awsconfig.AWSCredentials, consoleFlags *flags.Console
 	}
 
 	signinToken, ok := respParsed["SigninToken"]
-	if !ok {
-		return err
+	if !ok || signinToken == "" {
+		return fmt.Errorf("response from getSigninToken did not contain a SigninToken")
 	}
 
 	destination := "https://console.aws.amazon.com/"

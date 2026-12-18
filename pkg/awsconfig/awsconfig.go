@@ -1,6 +1,7 @@
 package awsconfig
 
 import (
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -72,6 +73,21 @@ func (p *CredentialsProvider) Save(awsCreds *AWSCredentials) error {
 	if err != nil {
 		return err
 	}
+
+	// The lock file lives beside the credentials file, so the directory must exist first.
+	if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
+		return errors.Wrapf(err, "unable to create %s directory", filepath.Dir(filename))
+	}
+
+	lock, err := newFileLock(filename)
+	if err != nil {
+		return errors.Wrap(err, "unable to create credentials file lock")
+	}
+	if err := lock.Lock(); err != nil {
+		_ = lock.Close()
+		return errors.Wrap(err, "unable to acquire credentials file lock")
+	}
+	defer func() { _ = lock.Unlock() }()
 
 	err = p.ensureConfigExists()
 	if err != nil {
@@ -218,14 +234,17 @@ func createAndSaveProfile(filename, profile string, awsCreds *AWSCredentials) er
 
 	dirPath := filepath.Dir(filename)
 
-	err := os.Mkdir(dirPath, 0700)
+	err := os.MkdirAll(dirPath, 0700)
 	if err != nil {
 		return errors.Wrapf(err, "unable to create %s directory", dirPath)
 	}
 
-	_, err = os.Create(filename)
+	f, err := os.OpenFile(filename, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return errors.Wrapf(err, "unable to create configuration")
+	}
+	if err := f.Close(); err != nil {
+		return errors.Wrapf(err, "unable to close configuration")
 	}
 
 	return saveProfile(filename, profile, awsCreds)
@@ -246,5 +265,40 @@ func saveProfile(filename, profile string, awsCreds *AWSCredentials) error {
 		return err
 	}
 
-	return config.SaveTo(filename)
+	// Write through a symlinked credentials file rather than replacing the link.
+	if resolved, err := filepath.EvalSymlinks(filename); err == nil {
+		filename = resolved
+	}
+
+	// Atomic write: write to temp file then rename to prevent partial writes
+	tmpFile, err := os.CreateTemp(filepath.Dir(filename), ".credentials.tmp.*")
+	if err != nil {
+		return errors.Wrap(err, "unable to create temp file")
+	}
+	tmpName := tmpFile.Name()
+
+	_, err = config.WriteTo(tmpFile)
+	if err != nil {
+		tmpFile.Close()
+		os.Remove(tmpName)
+		return errors.Wrap(err, "unable to write credentials to temp file")
+	}
+	if err := tmpFile.Close(); err != nil {
+		os.Remove(tmpName)
+		return errors.Wrap(err, "unable to close temp file")
+	}
+
+	// Preserve permissions of the original file
+	if fi, err := os.Stat(filename); err == nil {
+		_ = os.Chmod(tmpName, fi.Mode()&fs.ModePerm)
+	} else {
+		_ = os.Chmod(tmpName, 0600)
+	}
+
+	if err := os.Rename(tmpName, filename); err != nil {
+		os.Remove(tmpName)
+		return errors.Wrap(err, "unable to rename temp credentials file")
+	}
+
+	return nil
 }

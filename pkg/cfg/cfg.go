@@ -70,6 +70,8 @@ type IDPAccount struct {
 	KCAuthErrorMessage    string `ini:"kc_auth_error_message,omitempty"` // used by KeyCloak; hide from user if not set
 	KCAuthErrorElement    string `ini:"kc_auth_error_element,omitempty"` // used by KeyCloak; hide from user if not set
 	KCBroker              string `ini:"kc_broker"`                       // used by KeyCloak;
+	UserAgent             string `ini:"user_agent,omitempty"`
+	UserAgentOverride     string `ini:"user_agent_override,omitempty"`
 }
 
 func (ia IDPAccount) String() string {
@@ -89,7 +91,7 @@ func (ia IDPAccount) String() string {
 	case "Okta":
 		oktaCfg = fmt.Sprintf(`
   DisableSessions: %v
-  DisableRememberDevice: %v`, ia.DisableSessions, ia.DisableSessions)
+  DisableRememberDevice: %v`, ia.DisableSessions, ia.DisableRememberDevice)
 	}
 
 	return fmt.Sprintf(`account {%s%s%s
