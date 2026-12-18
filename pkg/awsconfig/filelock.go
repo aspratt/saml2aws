@@ -4,6 +4,7 @@ package awsconfig
 type fileLock interface {
 	Lock() error
 	Unlock() error
+	Close() error
 }
 
 // lockFilePath returns the lock file path for a given file.

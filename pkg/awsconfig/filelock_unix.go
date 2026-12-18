@@ -4,10 +4,13 @@
 package awsconfig
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
 )
+
+var flockFn = unix.Flock
 
 type unixFileLock struct {
 	f *os.File
@@ -22,10 +25,19 @@ func newFileLock(path string) (fileLock, error) {
 }
 
 func (l *unixFileLock) Lock() error {
-	return unix.Flock(int(l.f.Fd()), unix.LOCK_EX)
+	for {
+		err := flockFn(int(l.f.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
 }
 
 func (l *unixFileLock) Unlock() error {
 	defer l.f.Close()
-	return unix.Flock(int(l.f.Fd()), unix.LOCK_UN)
+	return flockFn(int(l.f.Fd()), unix.LOCK_UN)
+}
+
+func (l *unixFileLock) Close() error {
+	return l.f.Close()
 }

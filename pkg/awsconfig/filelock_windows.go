@@ -28,3 +28,7 @@ func (l *windowsFileLock) Unlock() error {
 	defer l.f.Close()
 	return windows.UnlockFileEx(windows.Handle(l.f.Fd()), 0, 1, 0, ol)
 }
+
+func (l *windowsFileLock) Close() error {
+	return l.f.Close()
+}
