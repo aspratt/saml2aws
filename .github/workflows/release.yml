@@ -66,9 +66,13 @@ jobs:
     permissions:
       contents: write
     needs: [release]
+    # Stable tags only: WiX Product/@Version requires numeric major.minor.build
+    # and rejects SemVer pre-release tags (-beta.N, -fork.N) with CNDL0108.
     if: >- # https://github.com/actions/runner/issues/491
       always() &&
-      (needs.release.result == 'success' || needs.release.result == 'skipped')
+      (needs.release.result == 'success' || needs.release.result == 'skipped') &&
+      !contains(github.ref_name, '-') &&
+      !contains(github.event.inputs.tag, '-')
     env:
       INSTALLER: ${{ github.workspace }}/.github/win-msi
       BIN: ${{ github.workspace }}/.github/win-msi/src/bin
