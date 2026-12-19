@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 
@@ -920,51 +921,54 @@ func TestVerifyEndpointHealth(t *testing.T) {
 	duoTX := "1234567890"
 	host := ""
 
-	handlers := []http.HandlerFunc{
-		// alive
-		func(w http.ResponseWriter, r *http.Request) {
-			assert.Equal(t, "/alive", r.URL.Path)
-			assert.Equal(t, fmt.Sprintf("https://%s/", host), r.Header.Get("Referer"))
-			assert.Equal(t, fmt.Sprintf("https://%s", host), r.Header.Get("Origin"))
-			assert.NotEmpty(t, r.URL.Query().Get("_"))
-		},
-		func(w http.ResponseWriter, r *http.Request) {
-			assert.Equal(t, "/report", r.URL.Path)
-			assert.Equal(t, fmt.Sprintf("https://%s/", host), r.Header.Get("Referer"))
-			assert.Equal(t, fmt.Sprintf("https://%s", host), r.Header.Get("Origin"))
-			assert.Equal(t, "0dcfcbe4-5e20-47a3-9037-cb1d1bf4ad5b", r.URL.Query().Get("txid"))
-			assert.NotEmpty(t, r.URL.Query().Get("eh_service_url"))
-		},
-		func(w http.ResponseWriter, r *http.Request) {
-			assert.Equal(t, "/frame/check_endpoint_app_status", r.URL.Path)
-			assert.Equal(t, host, r.Header.Get("Referer"))
-			assert.Equal(t, "0dcfcbe4-5e20-47a3-9037-cb1d1bf4ad5b", r.URL.Query().Get("txid"))
-			assert.Equal(t, "HAlorymR7ZuV2CxZz9T10jABE4jzkWFBJYLEnlF4nUwCqQ=|1683218343|2a46eb852b3ef9f662304cee03d008daed6d71f6", r.URL.Query().Get("sid"))
-			assert.Equal(t, "XMLHttpRequest", r.Header.Get("X-Requested-With"))
-
-		},
-
-		func(w http.ResponseWriter, r *http.Request) {
-			assert.Equal(t, "/submit", r.URL.Path)
-			assert.Equal(t, http.MethodPost, r.Method)
-			assert.Equal(t, duoTX, r.URL.Query().Get("tx"))
-			assert.Equal(t, "2.8", r.URL.Query().Get("v"))
-
-			assert.NoError(t, r.ParseForm())
-
-			assert.Equal(t, "HAlorymR7ZuV2CxZz9T10jABE4jzkWFBJYLEnlF4nUwCqQ=|1683218343|2a46eb852b3ef9f662304cee03d008daed6d71f6", r.Form.Get("sid"))
-			assert.Equal(t, "0dcfcbe4-5e20-47a3-9037-cb1d1bf4ad5b", r.Form.Get("txid"))
-			assert.Equal(t, "https://1.endpointhealth.duosecurity.com/v1/healthapp/device/health?_req_trace_group=fa4659be389f1c724121f27a_587a98dc11576a7ab8416a32", r.Form.Get("eh_service_url"))
-			assert.Equal(t, "UH7AkMtr7dqTzgeMefvQ", r.Form.Get("akey"))
-			assert.Equal(t, "15", r.Form.Get("response_timeout"))
-			assert.Equal(t, "https://login.example.com/signin/verify/duo/web", r.Form.Get("parent"))
-			assert.Equal(t, "https://127.0.0.1/report", r.Form.Get("duo_app_url"))
-			assert.Equal(t, "https://dl.duosecurity.com/DuoDeviceHealth-latest.pkg", r.Form.Get("eh_download_link"))
-		},
+	var mu sync.Mutex
+	seen := map[string]int{}
+	record := func(p string) {
+		mu.Lock()
+		seen[p]++
+		mu.Unlock()
 	}
 
-	ts := httptest.NewTLSServer(
-		&testServer{handlers: handlers, t: t})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/alive", func(w http.ResponseWriter, r *http.Request) {
+		record("/alive")
+		assert.Equal(t, fmt.Sprintf("https://%s/", host), r.Header.Get("Referer"))
+		assert.Equal(t, fmt.Sprintf("https://%s", host), r.Header.Get("Origin"))
+		assert.NotEmpty(t, r.URL.Query().Get("_"))
+	})
+	mux.HandleFunc("/report", func(w http.ResponseWriter, r *http.Request) {
+		record("/report")
+		assert.Equal(t, fmt.Sprintf("https://%s/", host), r.Header.Get("Referer"))
+		assert.Equal(t, fmt.Sprintf("https://%s", host), r.Header.Get("Origin"))
+		assert.Equal(t, "0dcfcbe4-5e20-47a3-9037-cb1d1bf4ad5b", r.URL.Query().Get("txid"))
+		assert.NotEmpty(t, r.URL.Query().Get("eh_service_url"))
+	})
+	mux.HandleFunc("/frame/check_endpoint_app_status", func(w http.ResponseWriter, r *http.Request) {
+		record("/frame/check_endpoint_app_status")
+		assert.Equal(t, host, r.Header.Get("Referer"))
+		assert.Equal(t, "0dcfcbe4-5e20-47a3-9037-cb1d1bf4ad5b", r.URL.Query().Get("txid"))
+		assert.Equal(t, "HAlorymR7ZuV2CxZz9T10jABE4jzkWFBJYLEnlF4nUwCqQ=|1683218343|2a46eb852b3ef9f662304cee03d008daed6d71f6", r.URL.Query().Get("sid"))
+		assert.Equal(t, "XMLHttpRequest", r.Header.Get("X-Requested-With"))
+	})
+	mux.HandleFunc("/submit", func(w http.ResponseWriter, r *http.Request) {
+		record("/submit")
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, duoTX, r.URL.Query().Get("tx"))
+		assert.Equal(t, "2.8", r.URL.Query().Get("v"))
+
+		assert.NoError(t, r.ParseForm())
+
+		assert.Equal(t, "HAlorymR7ZuV2CxZz9T10jABE4jzkWFBJYLEnlF4nUwCqQ=|1683218343|2a46eb852b3ef9f662304cee03d008daed6d71f6", r.Form.Get("sid"))
+		assert.Equal(t, "0dcfcbe4-5e20-47a3-9037-cb1d1bf4ad5b", r.Form.Get("txid"))
+		assert.Equal(t, "https://1.endpointhealth.duosecurity.com/v1/healthapp/device/health?_req_trace_group=fa4659be389f1c724121f27a_587a98dc11576a7ab8416a32", r.Form.Get("eh_service_url"))
+		assert.Equal(t, "UH7AkMtr7dqTzgeMefvQ", r.Form.Get("akey"))
+		assert.Equal(t, "15", r.Form.Get("response_timeout"))
+		assert.Equal(t, "https://login.example.com/signin/verify/duo/web", r.Form.Get("parent"))
+		assert.Equal(t, "https://127.0.0.1/report", r.Form.Get("duo_app_url"))
+		assert.Equal(t, "https://dl.duosecurity.com/DuoDeviceHealth-latest.pkg", r.Form.Get("eh_download_link"))
+	})
+
+	ts := httptest.NewTLSServer(mux)
 	defer ts.Close()
 
 	oc, _ := setupTestClient(t, ts, "PUSH")
@@ -990,4 +994,10 @@ func TestVerifyEndpointHealth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to verify endpoint health: %v", err)
 	}
+	assert.Equal(t, map[string]int{
+		"/alive":                           1,
+		"/report":                          1,
+		"/frame/check_endpoint_app_status": 1,
+		"/submit":                          1,
+	}, seen)
 }

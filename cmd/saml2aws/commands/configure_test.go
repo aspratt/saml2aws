@@ -19,22 +19,24 @@ import (
 
 // Configure module
 func TestConfigureStoresCredentialOnSupportedStorage(t *testing.T) {
-	commonFlags := &flags.CommonFlags{URL: "https://id.example.com", Username: "some-username", Password: "password", SkipPrompt: true}
+	commonFlags := &flags.CommonFlags{
+		ConfigFile: path.Join(t.TempDir(), ".saml2aws"),
+		URL:        "https://id.example.com",
+		Username:   "some-username",
+		Password:   "password",
+		SkipPrompt: true,
+	}
 	creds := &credentials.Credentials{ServerURL: "https://id.example.com", Username: "some-username", Secret: "password"}
 	helperMock := &mocks.Helper{}
 	helperMock.Mock.On("Add", creds).Return(nil).Once()
 	helperMock.Mock.On("SupportsCredentialStorage").Return(true).Once()
 	oldCurrentHelper := credentials.CurrentHelper
+	t.Cleanup(func() { credentials.CurrentHelper = oldCurrentHelper })
 	credentials.CurrentHelper = helperMock
 
-	err := Configure(commonFlags)
-	// making linter happy
-	if err != nil {
-		credentials.CurrentHelper = oldCurrentHelper
-	}
+	_ = Configure(commonFlags)
 
 	helperMock.AssertCalled(t, "Add", creds)
-	credentials.CurrentHelper = oldCurrentHelper
 }
 
 // Store Credentials module

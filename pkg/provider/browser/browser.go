@@ -19,6 +19,10 @@ var logger = logrus.WithField("provider", "browser")
 
 const DEFAULT_TIMEOUT float64 = 300000
 
+type pageNavigator interface {
+	Goto(url string, options ...playwright.PageGotoOptions) (playwright.Response, error)
+}
+
 // Client client for browser based Identity Provider
 type Client struct {
 	BrowserType           string
@@ -81,6 +85,7 @@ func (cl *Client) Authenticate(loginDetails *creds.LoginDetails) (string, error)
 	// TODO: provide some overrides for this window
 	launchOptions := playwright.BrowserTypeLaunchOptions{
 		Headless: playwright.Bool(cl.Headless),
+		Proxy:    proxyFromEnv(),
 	}
 
 	validBrowserTypes := []string{"chromium", "firefox", "webkit", "chrome", "chrome-beta", "chrome-dev", "chrome-canary", "msedge", "msedge-beta", "msedge-dev", "msedge-canary"}
@@ -188,7 +193,7 @@ var getSAMLResponse = func(page playwright.Page, loginDetails *creds.LoginDetail
 			data, dataErr = request.PostData()
 		}
 	})
-	if _, err := page.Goto(loginDetails.URL); err != nil {
+	if err := navigateToLoginPage(page, loginDetails.URL); err != nil {
 		return "", err
 	}
 
@@ -219,14 +224,58 @@ var getSAMLResponse = func(page playwright.Page, loginDetails *creds.LoginDetail
 	return values.Get("SAMLResponse"), nil
 }
 
+func navigateToLoginPage(page pageNavigator, loginURL string) error {
+	_, err := page.Goto(loginURL, playwright.PageGotoOptions{
+		WaitUntil: playwright.WaitUntilStateCommit,
+	})
+	return err
+}
+
+// visible, user-editable login inputs; Google keeps an aria-hidden password decoy on its username page
+const usernameSelector = "input:is([type='email'], [type='text'], :not([type])):not([aria-hidden='true']):visible"
+const passwordSelector = "input[type='password']:not([aria-hidden='true']):visible"
+
 var autoFill = func(page playwright.Page, loginDetails *creds.LoginDetails) error {
-	passwordField := page.Locator("input[type='password']")
-	err := passwordField.WaitFor(playwright.LocatorWaitForOptions{
+	usernameField := page.Locator(usernameSelector).First()
+	passwordField := page.Locator(passwordSelector).First()
+
+	// single page logins show both fields, multi step logins (e.g. Google) show the username first
+	err := usernameField.Or(passwordField).First().WaitFor(playwright.LocatorWaitForOptions{
 		State: playwright.WaitForSelectorStateVisible,
 	})
-
 	if err != nil {
 		return err
+	}
+
+	passwordVisible, err := passwordField.IsVisible()
+	if err != nil {
+		return err
+	}
+	usernameVisible, err := usernameField.IsVisible()
+	if err != nil {
+		return err
+	}
+
+	if usernameVisible && loginDetails.Username != "" {
+		err = usernameField.Fill(loginDetails.Username)
+		if err != nil {
+			return err
+		}
+	}
+
+	if !passwordVisible {
+		if usernameVisible && loginDetails.Username != "" {
+			err = submit(page, usernameField)
+			if err != nil {
+				return err
+			}
+		}
+		err = passwordField.WaitFor(playwright.LocatorWaitForOptions{
+			State: playwright.WaitForSelectorStateVisible,
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	err = passwordField.Fill(loginDetails.Password)
@@ -234,22 +283,14 @@ var autoFill = func(page playwright.Page, loginDetails *creds.LoginDetails) erro
 		return err
 	}
 
-	keyboard := page.Keyboard()
+	return submit(page, passwordField)
+}
 
-	// move to username field which is above password field
-	err = keyboard.Press("Shift+Tab")
-	if err != nil {
-		return err
-	}
-
-	err = keyboard.InsertText(loginDetails.Username)
-	if err != nil {
-		return err
-	}
-
-	// Find the submit button or input of the form that the password field is in
+// submit submits the form the field belongs to
+func submit(page playwright.Page, field playwright.Locator) error {
+	// Find the submit button or input of the form that the field is in
 	submitLocator := page.Locator("form", playwright.PageLocatorOptions{
-		Has: passwordField,
+		Has: field,
 	}).Locator("[type='submit']")
 	count, err := submitLocator.Count()
 	if err != nil {
@@ -258,11 +299,26 @@ var autoFill = func(page playwright.Page, loginDetails *creds.LoginDetails) erro
 
 	// when submit locator exists, Click it
 	if count > 0 {
-		return submitLocator.Click()
-	} else { // Use javascript to submit the form when no submit input or button is found
-		_, err := page.Evaluate(`document.querySelector('input[type="password"]').form.submit()`, nil)
+		return submitLocator.First().Click()
+	}
+
+	// pages driven by javascript (e.g. Google) handle Enter on the field
+	err = field.Press("Enter")
+	if err != nil {
 		return err
 	}
+	timeout := float64(2000)
+	err = field.WaitFor(playwright.LocatorWaitForOptions{
+		State:   playwright.WaitForSelectorStateHidden,
+		Timeout: &timeout,
+	})
+	if err == nil {
+		return nil
+	}
+
+	// Use javascript to submit the form when Enter did nothing
+	_, err = field.Evaluate(`el => el.form && el.form.submit()`, nil)
+	return err
 }
 
 func signinRegex() (*regexp.Regexp, error) {
@@ -279,6 +335,63 @@ func (cl *Client) Validate(loginDetails *creds.LoginDetails) error {
 	}
 
 	return nil
+}
+
+// proxyFromEnv sets the Playwright browser proxy from the first non-empty value among
+// ALL_PROXY, HTTPS_PROXY, HTTP_PROXY (each checked uppercase then lowercase), in that order,
+// along with NO_PROXY / no_proxy for Bypass. Embedded credentials in the proxy URL are split
+// into Username and Password fields as Playwright requires. Empty or whitespace-only values
+// are ignored. Other saml2aws providers use Go's HTTP client and respect the same variables
+// via http.ProxyFromEnvironment.
+func proxyFromEnv() *playwright.Proxy {
+	keys := []string{
+		"ALL_PROXY", "all_proxy",
+		"HTTPS_PROXY", "https_proxy",
+		"HTTP_PROXY", "http_proxy",
+	}
+	var raw string
+	for _, key := range keys {
+		v, ok := os.LookupEnv(key)
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		raw = v
+		break
+	}
+	if raw == "" {
+		return nil
+	}
+
+	proxy := &playwright.Proxy{Server: raw}
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		if username := u.User.Username(); username != "" {
+			proxy.Username = playwright.String(username)
+		}
+		if password, ok := u.User.Password(); ok {
+			proxy.Password = playwright.String(password)
+		}
+		u.User = nil
+		proxy.Server = u.String()
+	}
+
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		v, ok := os.LookupEnv(key)
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		proxy.Bypass = playwright.String(v)
+		break
+	}
+
+	return proxy
 }
 
 func (cl *Client) expectRequestTimeout() playwright.PageExpectRequestOptions {

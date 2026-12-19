@@ -6,7 +6,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"sync"
 )
 
 const (
@@ -93,19 +92,21 @@ func (p *PinentryPrompter) Display(pr string) {
 func (r *RealPinentryRunner) Run(command string) (output string, err error) {
 	cmd := exec.Command(r.PinentryBin, "--ttyname", "/dev/tty")
 	cmd.Stdin = strings.NewReader(command)
-	out, _ := cmd.StdoutPipe()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
 
-	wg := sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		err = cmd.Run()
-		// fmt.Println(err)
-		wg.Done()
-	}()
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
 
-	output, err = ParseResults(out)
-	wg.Wait()
-	return output, err
+	output, parseErr := ParseResults(out)
+	waitErr := cmd.Wait()
+	if parseErr != nil {
+		return output, parseErr
+	}
+	return output, waitErr
 }
 
 // ParseResults parses the standard output of the pinentry command and determine the

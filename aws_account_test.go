@@ -47,6 +47,8 @@ func TestParseAWSAccountsSingleRoleRedirect(t *testing.T) {
 
 	account := accounts[0]
 	assert.Equal(t, "Account: 123123123123", account.Name)
+	assert.Equal(t, "123123123123", account.AccountNumber)
+	assert.Equal(t, "", account.AccountAlias)
 	require.Len(t, account.Roles, 1)
 	assert.Equal(t, "arn:aws:iam::123123123123:role/AWS-Admin-CloudOPSBuild", account.Roles[0].RoleARN)
 	assert.Equal(t, "AWS-Admin-CloudOPSBuild", account.Roles[0].Name)
@@ -79,6 +81,8 @@ func TestExtractAWSAccounts(t *testing.T) {
 
 	account := accounts[0]
 	assert.Equal(t, account.Name, "Account: account-alias (000000000001)")
+	assert.Equal(t, account.AccountNumber, "000000000001")
+	assert.Equal(t, account.AccountAlias, "account-alias")
 
 	assert.Len(t, account.Roles, 2)
 	role := account.Roles[0]
@@ -90,6 +94,8 @@ func TestExtractAWSAccounts(t *testing.T) {
 
 	account = accounts[1]
 	assert.Equal(t, account.Name, "Account: 000000000002")
+	assert.Equal(t, account.AccountNumber, "000000000002")
+	assert.Equal(t, account.AccountAlias, "")
 
 	assert.Len(t, account.Roles, 1)
 	role = account.Roles[0]

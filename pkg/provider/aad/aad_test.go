@@ -13,6 +13,7 @@ import (
 	mrand "math/rand"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"sync"
@@ -243,6 +244,10 @@ func Test_Authenticate(t *testing.T) {
 					UrlSkipMfaRegistration: "/skipMfaRegistration",
 				})
 			case "/skipMfaRegistration":
+				if r.Method != http.MethodGet {
+					http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+					return
+				}
 				writeFixtureBytes(t, w, r, "KmsiInterrupt.html", FixtureData{
 					UrlPost: "/hForm",
 				})
@@ -266,6 +271,68 @@ func Test_Authenticate(t *testing.T) {
 		got, err := ac.Authenticate(loginDetails)
 		require.Nil(t, err)
 		require.NotEmpty(t, got)
+	})
+	t.Run("Default login with snoozable MFA registration", func(t *testing.T) {
+		fixtureData := genFixtureData()
+		skipRequests := make(chan url.Values, 1)
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/index", "/applications/redirecttofederatedapplication.aspx":
+				writeFixtureBytes(t, w, r, "ConvergedSignIn.html", FixtureData{
+					UrlPost:              "/defaultLogin",
+					UrlGetCredentialType: "/getCredentialType",
+				})
+			case "/getCredentialType":
+				writeFixtureBytes(t, w, r, "GetCredentialType_default.json", FixtureData{})
+			case "/defaultLogin":
+				writeFixtureBytes(t, w, r, "ConvergedProofUpRedirect.html", FixtureData{
+					SErrorCode:             "50203",
+					UrlProcessAuth:         "/skipMfaRegistration",
+					UrlSkipMfaRegistration: "/legacySkipMfaRegistration",
+				})
+			case "/skipMfaRegistration":
+				if r.Method != http.MethodPost {
+					http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+					return
+				}
+				if err := r.ParseForm(); err != nil {
+					http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+					return
+				}
+				skipRequests <- r.PostForm
+				writeFixtureBytes(t, w, r, "KmsiInterrupt.html", FixtureData{
+					UrlPost: "/hForm",
+				})
+			case "/legacySkipMfaRegistration":
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			case "/hForm":
+				writeFixtureBytes(t, w, r, "HiddenForm.html", FixtureData{
+					UrlHiddenForm: "/sRequest",
+				})
+			case "/sRequest":
+				writeFixtureBytes(t, w, r, "SAMLRequest.html", FixtureData{
+					UrlSamlRequest: "/sResponse?SAMLRequest=ExampleValue",
+				})
+			case "/sResponse":
+				writeFixtureBytes(t, w, r, "SAMLResponse.html", FixtureData{})
+			default:
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			}
+		}))
+		defer ts.Close()
+
+		ac, loginDetails := setupTestClient(t, ts)
+		got, err := ac.Authenticate(loginDetails)
+		require.Nil(t, err)
+		require.NotEmpty(t, got)
+		require.Equal(t, url.Values{
+			"type":         []string{"22"},
+			"request":      []string{fixtureData.Ctx},
+			"flowToken":    []string{fixtureData.SFT},
+			"ctx":          []string{fixtureData.Ctx},
+			"canary":       []string{fixtureData.Canary + "=6:1"},
+			"hpgrequestid": []string{fixtureData.ClientRequestId},
+		}, <-skipRequests)
 	})
 	t.Run("Default login with KMSI and MFA", func(t *testing.T) {
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -541,6 +608,46 @@ func Test_Authenticate(t *testing.T) {
 	})
 }
 
+func Test_canProcessProofUpSkip(t *testing.T) {
+	newResponse := func() ConvergedResponse {
+		return ConvergedResponse{
+			URLPostRedirect:  "https://login.microsoftonline.com/common/SAS/ProcessAuth",
+			ProofUpAuthState: "proof-up-state",
+			SFTName:          "flowToken",
+			SFT:              "flow-token",
+			Canary:           "canary",
+			CorrelationID:    "correlation-id",
+		}
+	}
+
+	complete := newResponse()
+	require.True(t, canProcessProofUpSkip(&complete))
+
+	missingValues := map[string]func(*ConvergedResponse){
+		"post redirect URL": func(response *ConvergedResponse) { response.URLPostRedirect = "" },
+		"proof-up state":    func(response *ConvergedResponse) { response.ProofUpAuthState = "" },
+		"flow token name":   func(response *ConvergedResponse) { response.SFTName = "" },
+		"flow token":        func(response *ConvergedResponse) { response.SFT = "" },
+		"canary":            func(response *ConvergedResponse) { response.Canary = "" },
+		"correlation ID":    func(response *ConvergedResponse) { response.CorrelationID = "" },
+	}
+	for name, removeValue := range missingValues {
+		t.Run("missing "+name, func(t *testing.T) {
+			response := newResponse()
+			removeValue(&response)
+			require.False(t, canProcessProofUpSkip(&response))
+		})
+	}
+
+	for _, reservedName := range []string{"type", "request", "ctx", "canary", "hpgrequestid"} {
+		t.Run("reserved "+reservedName, func(t *testing.T) {
+			response := newResponse()
+			response.SFTName = reservedName
+			require.False(t, canProcessProofUpSkip(&response))
+		})
+	}
+}
+
 func setupTestClient(t *testing.T, ts *httptest.Server) (Client, *creds.LoginDetails) {
 	fixtureData := genFixtureData()
 	testTransport := http.DefaultTransport.(*http.Transport).Clone()
@@ -552,6 +659,88 @@ func setupTestClient(t *testing.T, ts *httptest.Server) (Client, *creds.LoginDet
 	}
 	loginDetails := &creds.LoginDetails{URL: ts.URL, Username: fixtureData.UserName, Password: "test123"}
 	return ac, loginDetails
+}
+
+func Test_processMfaAuth(t *testing.T) {
+	testCases := []struct {
+		name                     string
+		authMethodInputFieldName string
+		apiCanary                string
+		sessionID                string
+		expectedForm             url.Values
+		wantError                bool
+	}{
+		{
+			name:                     "submits advertised continuation fields",
+			authMethodInputFieldName: "mfaAuthMethod",
+			apiCanary:                "api-canary",
+			sessionID:                "page-session-id",
+			expectedForm: url.Values{
+				"flowToken":     []string{"completed-flow-token"},
+				"request":       []string{"completed-context"},
+				"login":         []string{"exampleuser@exampledomain.com"},
+				"mfaAuthMethod": []string{"PhoneAppOTP"},
+				"canary":        []string{"api-canary"},
+				"hpgrequestid":  []string{"page-session-id"},
+			},
+		},
+		{
+			name: "omits unavailable continuation fields",
+			expectedForm: url.Values{
+				"flowToken": []string{"completed-flow-token"},
+				"request":   []string{"completed-context"},
+				"login":     []string{"exampleuser@exampledomain.com"},
+			},
+		},
+		{
+			name:                     "rejects conflicting auth method field",
+			authMethodInputFieldName: "flowToken",
+			wantError:                true,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			type requestResult struct {
+				form url.Values
+				err  error
+			}
+			requestResults := make(chan requestResult, 1)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+				err := request.ParseForm()
+				requestResults <- requestResult{form: request.PostForm, err: err}
+				responseWriter.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			client, loginDetails := setupTestClient(t, server)
+			mfaResult := mfaResponse{
+				AuthMethodID: "PhoneAppOTP",
+				FlowToken:    "completed-flow-token",
+				Ctx:          "completed-context",
+			}
+			pageConfig := &ConvergedResponse{
+				URLPost:                  server.URL,
+				SFTName:                  "flowToken",
+				SPOSTUsername:            loginDetails.Username,
+				AuthMethodInputFieldName: testCase.authMethodInputFieldName,
+				APICanary:                testCase.apiCanary,
+				SessionID:                testCase.sessionID,
+			}
+
+			response, err := client.processMfaAuth(mfaResult, pageConfig)
+
+			if testCase.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			defer response.Body.Close()
+			result := <-requestResults
+			require.NoError(t, result.err)
+			require.Equal(t, testCase.expectedForm, result.form)
+		})
+	}
 }
 
 func writeFixtureBytes(t *testing.T, w http.ResponseWriter, r *http.Request, templateFile string, variableFixture FixtureData) {
